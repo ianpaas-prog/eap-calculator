@@ -156,6 +156,8 @@ var EAP = (function () {
     var s = Number(n.toFixed(d));
     return s.toLocaleString('en-US', { maximumFractionDigits: 2 });
   }
+  function est(n) { return 'est. ' + fmt(n); }
+  var ESTIMATE_CAVEAT = 'Weights, heights and pressures are field estimates; HSE to confirm the rating.';
 
   function mk(high, o) {
     o = o || {};
@@ -182,14 +184,14 @@ var EAP = (function () {
           ft = toFt(h, e.hUnit);
           var hf = r6(ft) >= FALL_FT;
           return mk(hf, { listed: true,
-            text: 'person fall of ' + fmt(h) + ' ' + e.hUnit + (e.hUnit === 'm' ? ' (' + fmt(ft) + ' ft)' : '') + (hf ? ' (4 ft or more, listed high-energy case)' : ' (under 4 ft)'),
+            text: 'person fall of ' + est(h) + ' ' + e.hUnit + (e.hUnit === 'm' ? ' (' + est(ft) + ' ft)' : '') + (hf ? ' (4 ft or more, listed high-energy case)' : ' (under 4 ft)'),
             basis: hf ? 'Listed case: fall of 4 ft or more' : 'Fall under 4 ft is not high energy' });
         }
         w = num(e.weight); h = num(e.height);
         if (w === null || h === null) return UNKNOWN('Gravity: weight or height not known');
         x = gravityFtLb(w, e.wUnit, h, e.hUnit);
         return mk(isHighFtLb(x), { ftlb: x,
-          text: fmt(w) + ' ' + e.wUnit + ' ' + (what || 'load') + ' dropped ' + fmt(h) + ' ' + e.hUnit + ' = ' + fmt(x) + ' ft-lb' + (isHighFtLb(x) ? ' (high energy)' : ' (not high energy)'),
+          text: est(w) + ' ' + e.wUnit + ' ' + (what || 'load') + ' dropped ' + est(h) + ' ' + e.hUnit + ' = ' + est(x) + ' ft-lb' + (isHighFtLb(x) ? ' (high energy)' : ' (not high energy)'),
           basis: 'weight (lb) x height (ft)' });
       case 'motion':
         if (e.mode === 'lifted') {
@@ -200,7 +202,7 @@ var EAP = (function () {
           var listedLoad = r6(lb) > 500 && r6(lf) > 1;
           var hi = listedLoad || isHighFtLb(x);
           return mk(hi, { ftlb: x, listed: listedLoad,
-            text: fmt(w) + ' ' + e.wUnit + ' ' + (what || 'suspended load') + ' lifted ' + fmt(h) + ' ' + e.hUnit + ' = ' + fmt(x) + ' ft-lb' + (listedLoad ? ' (suspended load over 500 lb lifted more than 1 ft, listed high-energy case)' : hi ? ' (high energy)' : ' (not high energy)'),
+            text: est(w) + ' ' + e.wUnit + ' ' + (what || 'suspended load') + ' lifted ' + est(h) + ' ' + e.hUnit + ' = ' + est(x) + ' ft-lb' + (listedLoad ? ' (suspended load over 500 lb lifted more than 1 ft, listed high-energy case)' : hi ? ' (high energy)' : ' (not high energy)'),
             basis: listedLoad ? 'Listed case: suspended load over 500 lb lifted more than 1 ft' : 'weight (lb) x lift height (ft)' });
         }
         if (e.mode === 'moving') {
@@ -208,14 +210,14 @@ var EAP = (function () {
           if (w === null || v === null) return UNKNOWN('Motion: weight or speed not known');
           x = motionFtLb(w, e.wUnit, v, e.sUnit);
           return mk(isHighFtLb(x), { ftlb: x,
-            text: fmt(w) + ' ' + e.wUnit + ' ' + (what || 'object') + ' moving at ' + fmt(v) + ' ' + (e.sUnit === 'kmh' ? 'km/h' : 'mph') + ' = ' + fmt(x) + ' ft-lb' + (isHighFtLb(x) ? ' (high energy)' : ' (not high energy)'),
+            text: est(w) + ' ' + e.wUnit + ' ' + (what || 'object') + ' moving at ' + est(v) + ' ' + (e.sUnit === 'kmh' ? 'km/h' : 'mph') + ' = ' + est(x) + ' ft-lb' + (isHighFtLb(x) ? ' (high energy)' : ' (not high energy)'),
             basis: '1/2 x (weight lb / 32.174) x speed (ft/s) squared' });
         }
         // mobile equipment in motion: listed case, no calculation needed
         w = num(e.weight); v = num(e.speed); x = null;
         if (w !== null && v !== null) x = motionFtLb(w, e.wUnit, v, e.sUnit);
         return mk(true, { ftlb: x, listed: true,
-          text: (what || 'mobile equipment') + ' in motion (listed high-energy case)' + (x !== null ? '; about ' + fmt(x) + ' ft-lb (' + fmt(w) + ' ' + e.wUnit + ' at ' + fmt(v) + ' ' + (e.sUnit === 'kmh' ? 'km/h' : 'mph') + ')' : ''),
+          text: (what || 'mobile equipment') + ' in motion (listed high-energy case)' + (x !== null ? '; about ' + est(x) + ' ft-lb (' + est(w) + ' ' + e.wUnit + ' at ' + est(v) + ' ' + (e.sUnit === 'kmh' ? 'km/h' : 'mph') + ')' : ''),
           basis: 'Listed case: mobile equipment in motion' });
       case 'pressure':
         var qp = e.qp;
@@ -223,7 +225,7 @@ var EAP = (function () {
         var preset = e.preset || 'custom';
         var base;
         if (preset === 'line3') {
-          base = 'Line 3 foam line' + (psi !== null ? ' at ' + fmt(p) + ' ' + e.pUnit : ' (350 to 1,500 psi, typically about 800 psi per Maintenance)') + ', fluid-injection range';
+          base = 'Line 3 foam line' + (psi !== null ? ' at ' + est(p) + ' ' + e.pUnit : ' (350 to 1,500 psi, typically about 800 psi per Maintenance)') + ', fluid-injection range';
           if (qp === 'low') return mk(false, { text: base + '; qualified person says not high', basis: 'Qualified person override' });
           return mk(true, { listed: true, text: base + ' (high energy)', basis: 'Line 3 foam lines run 350 to 1,500 psi (Maintenance): fluid-injection range' });
         }
@@ -232,11 +234,11 @@ var EAP = (function () {
           if (qp === 'high') return mk(true, { text: base + '; qualified person says high energy', basis: 'Qualified person override' });
           return mk(false, { text: base + ' (not high energy)', basis: 'Low-pressure tote supply side, depressurized' });
         }
-        if (qp === 'high') return mk(true, { text: 'stored pressure' + (psi !== null ? ' ' + fmt(p) + ' ' + e.pUnit : '') + '; qualified person confirms high energy', basis: 'Qualified person confirmed high stored pressure' });
-        if (qp === 'low') return mk(false, { text: 'stored pressure' + (psi !== null ? ' ' + fmt(p) + ' ' + e.pUnit : '') + '; qualified person says not high', basis: 'Qualified person says not high' });
+        if (qp === 'high') return mk(true, { text: 'stored pressure' + (psi !== null ? ' ' + est(p) + ' ' + e.pUnit : '') + '; qualified person confirms high energy', basis: 'Qualified person confirmed high stored pressure' });
+        if (qp === 'low') return mk(false, { text: 'stored pressure' + (psi !== null ? ' ' + est(p) + ' ' + e.pUnit : '') + '; qualified person says not high', basis: 'Qualified person says not high' });
         if (psi === null) return UNKNOWN('Pressure: value not known');
-        if (r6(psi) >= INJECTION_PSI) return mk(true, { text: 'stored pressure ' + fmt(p) + ' ' + e.pUnit + (e.pUnit !== 'psi' ? ' (' + fmt(psi) + ' psi)' : '') + ', fluid-injection range (high energy; qualified person to confirm)', basis: 'Fluid-injection range (about 100 psi or more); qualified person confirms' });
-        return mk(false, { text: 'stored pressure ' + fmt(p) + ' ' + e.pUnit + (e.pUnit !== 'psi' ? ' (' + fmt(psi) + ' psi)' : '') + ', below the fluid-injection range (not high unless a qualified person says so)', basis: 'Under about 100 psi; a qualified person judges stored energy' });
+        if (r6(psi) >= INJECTION_PSI) return mk(true, { text: 'stored pressure ' + est(p) + ' ' + e.pUnit + (e.pUnit !== 'psi' ? ' (' + est(psi) + ' psi)' : '') + ', fluid-injection range (high energy; qualified person to confirm)', basis: 'Fluid-injection range (about 100 psi or more); qualified person confirms' });
+        return mk(false, { text: 'stored pressure ' + est(p) + ' ' + e.pUnit + (e.pUnit !== 'psi' ? ' (' + est(psi) + ' psi)' : '') + ', below the fluid-injection range (not high unless a qualified person says so)', basis: 'Under about 100 psi; a qualified person judges stored energy' });
       case 'temperature':
         var parts = [], hiT = false, anyInfo = false, isExt = e.preset === 'extruder';
         if (e.steam) { parts.push('steam release (listed high-energy case)'); hiT = true; anyInfo = true; }
@@ -247,7 +249,7 @@ var EAP = (function () {
           tc = toC(tv, e.tUnit);
           var hot = r6(tc) >= HOT_C - 1e-6;
           var two = e.contact2s !== false;
-          var tp = (isExt ? 'extruder barrel, die or melt' : 'hot surface or substance') + ' at ' + fmt(tv) + ' °' + e.tUnit + ' (' + (e.tUnit === 'F' ? fmt(tc) + ' °C' : fmt(toF(tv, e.tUnit)) + ' °F') + ')';
+          var tp = (isExt ? 'extruder barrel, die or melt' : 'hot surface or substance') + ' at ' + est(tv) + ' °' + e.tUnit + ' (' + (e.tUnit === 'F' ? est(tc) + ' °C' : est(toF(tv, e.tUnit)) + ' °F') + ')';
           if (hot && two) { tp += ', contact of 2 s or more at 150 °F (65 °C) or more (high energy)'; hiT = true; }
           else if (hot && !two) tp += ', hot but contact under 2 s (not high by the 2 s rule)';
           else tp += ', below 65 °C / 150 °F (brief incidental contact is not high energy)';
@@ -257,9 +259,9 @@ var EAP = (function () {
         return mk(hiT, { listed: true, text: parts.join('; '), basis: hiT ? 'Listed case: 150 °F (65 °C) or more for 2 s, steam, or fire' : 'Below the 150 °F (65 °C) line' });
       case 'electrical':
         var vv = num(e.volts);
-        if (e.arc) return mk(true, { listed: true, text: 'arc flash' + (vv !== null ? ' at ' + fmt(vv) + ' V' : '') + ' (listed high-energy case)', basis: 'Listed case: any arc flash' });
+        if (e.arc) return mk(true, { listed: true, text: 'arc flash' + (vv !== null ? ' at ' + est(vv) + ' V' : '') + ' (listed high-energy case)', basis: 'Listed case: any arc flash' });
         if (vv === null) return UNKNOWN('Electrical: voltage not known');
-        return mk(vv >= VOLTS_HIGH, { listed: true, text: fmt(vv) + ' V' + (vv >= VOLTS_HIGH ? ' (50 V or more, high energy)' : ' (under 50 V, not high energy)'), basis: '50 V or more is high energy' });
+        return mk(vv >= VOLTS_HIGH, { listed: true, text: est(vv) + ' V' + (vv >= VOLTS_HIGH ? ' (50 V or more, high energy)' : ' (under 50 V, not high energy)'), basis: '50 V or more is high energy' });
       case 'chemical':
       case 'biological':
       case 'radiation':
@@ -275,7 +277,7 @@ var EAP = (function () {
           var ev = num(e.energy);
           if (ev === null) return UNKNOWN('Mechanical: energy not known');
           x = e.eUnit === 'J' ? ev / J_PER_FTLB : ev;
-          return mk(isHighFtLb(x), { ftlb: x, text: (what || 'mechanical energy') + ' = ' + fmt(x) + ' ft-lb' + (isHighFtLb(x) ? ' (high energy)' : ' (not high energy)'), basis: 'calculated ft-lb' });
+          return mk(isHighFtLb(x), { ftlb: x, text: (what || 'mechanical energy') + ' = ' + est(x) + ' ft-lb' + (isHighFtLb(x) ? ' (high energy)' : ' (not high energy)'), basis: 'calculated ft-lb' });
         }
         return mk(true, { listed: true, text: (what || 'heavy rotating equipment') + ' beyond powered hand tools (listed high-energy case)', basis: 'Listed case: heavy rotating equipment' });
       case 'other':
@@ -289,7 +291,7 @@ var EAP = (function () {
         var oe = num(e.energy);
         if (oe !== null) {
           x = e.eUnit === 'J' ? oe / J_PER_FTLB : oe;
-          return mk(isHighFtLb(x), { ftlb: x, text: (what || 'energy') + ' = ' + fmt(x) + ' ft-lb' + (isHighFtLb(x) ? ' (high energy)' : ' (not high energy)'), basis: 'calculated ft-lb' });
+          return mk(isHighFtLb(x), { ftlb: x, text: (what || 'energy') + ' = ' + est(x) + ' ft-lb' + (isHighFtLb(x) ? ' (high energy)' : ' (not high energy)'), basis: 'calculated ft-lb' });
         }
         if (e.notHigh) return mk(false, { text: (what || 'other energy') + ' (no listed case applies; not high energy)', basis: 'No listed case applies' });
         return UNKNOWN('Other energy: not known');
@@ -388,6 +390,7 @@ var EAP = (function () {
     } else {
       var c = contributors[0];
       s = 'P' + P + ': ' + c.label + ': ' + RULE_TEXT[c.rule] + '.';
+      if (c.ev && c.ev.text) s += ' ' + c.ev.text + '.';
       if (contributors.length > 1) s += ' Same P from: ' + contributors.slice(1).map(function (r) { return r.label; }).join(', ') + '.';
       if (res.raisedByA) s += '';
     }
@@ -429,6 +432,7 @@ var EAP = (function () {
     t += ' Actual: ' + aText(res, input.noInjury) + '.';
     if (multi) t += ' Highest P from: ' + res.driver.join(', ') + '.';
     t += ' Guidance tool (EAP Rating Calculator, DRAFT Rev 0.1); HSE confirms or revises by reply-all.';
+    t += '\n' + ESTIMATE_CAVEAT;
     return t;
   }
 
@@ -554,7 +558,7 @@ var EAP = (function () {
   return {
     J_PER_FTLB: J_PER_FTLB, HIGH_FTLB: HIGH_FTLB, TYPES: TYPES, fmt: fmt, num: num,
     toLb: toLb, toFt: toFt, toFtS: toFtS, gravityFtLb: gravityFtLb, motionFtLb: motionFtLb, ftlbToJ: ftlbToJ,
-    toC: toC, toF: toF, toPsi: toPsi, isHighFtLb: isHighFtLb,
+    toC: toC, toF: toF, toPsi: toPsi, isHighFtLb: isHighFtLb, est: est, ESTIMATE_CAVEAT: ESTIMATE_CAVEAT,
     evalEnergy: evalEnergy, rateEnergy: rateEnergy, rateEvent: rateEvent, buildCopyText: buildCopyText,
     classifyEvent: classifyEvent, buildClassifyCopyText: buildClassifyCopyText,
     PD_DOLLARS: PD_DOLLARS, PD_THRESHOLD_DATE: PD_THRESHOLD_DATE, CLASS_LABELS: CLASS_LABELS,
@@ -662,12 +666,12 @@ var EAP = (function () {
     if (t === 'gravity') {
       add(seg([{ v: 'object', t: 'Object falls' }, { v: 'person', t: 'Person falls' }], e.mode, function (v) { e.mode = v; rebuild(e); }, 'small'));
       if (e.mode === 'object') {
-        add(numField(e, 'weight', 'Weight', 'wUnit', WU, 'e.g. 1200'));
-        add(numField(e, 'height', 'Drop height', 'hUnit', HU, 'e.g. 3'));
+        add(numField(e, 'weight', 'Estimated weight (lb/kg)', 'wUnit', WU, 'e.g. 1200'));
+        add(numField(e, 'height', 'Estimated drop height (ft/m)', 'hUnit', HU, 'e.g. 3'));
         add(whatField(e, 'What fell (optional)', 'e.g. pipe'));
         add(el('div', { class: 'hint', text: 'ft-lb = weight (lb) × height (ft).  1 ft-lb = 1.3558 J.' }));
       } else {
-        add(numField(e, 'height', 'Fall height', 'hUnit', HU, 'e.g. 5'));
+        add(numField(e, 'height', 'Estimated fall height (ft/m)', 'hUnit', HU, 'e.g. 5'));
         add(el('div', { class: 'hint', text: 'A fall of 4 ft or more by a person is a listed high-energy case. Floor-level slips are under 4 ft.' }));
       }
     } else if (t === 'motion') {
@@ -675,16 +679,16 @@ var EAP = (function () {
       if (e.mode === 'mobile') {
         add(whatField(e, 'Equipment (optional)', 'e.g. forklift with tote'));
         add(el('div', { class: 'hint', text: 'Mobile equipment in motion is a listed high-energy case. Weight and speed below are optional and only show the number.' }));
-        add(numField(e, 'weight', 'Weight incl. load (optional)', 'wUnit', WU, 'e.g. 8000'));
-        add(numField(e, 'speed', 'Speed (optional)', 'sUnit', SU, 'e.g. 3'));
+        add(numField(e, 'weight', 'Estimated weight incl. load (lb/kg, optional)', 'wUnit', WU, 'e.g. 8000'));
+        add(numField(e, 'speed', 'Estimated speed (optional)', 'sUnit', SU, 'e.g. 3'));
       } else if (e.mode === 'lifted') {
-        add(numField(e, 'weight', 'Load weight', 'wUnit', WU, 'e.g. 1200'));
-        add(numField(e, 'height', 'Lifted height', 'hUnit', HU, 'e.g. 4'));
+        add(numField(e, 'weight', 'Estimated load weight (lb/kg)', 'wUnit', WU, 'e.g. 1200'));
+        add(numField(e, 'height', 'Estimated lifted height (ft/m)', 'hUnit', HU, 'e.g. 4'));
         add(whatField(e, 'Load (optional)', 'e.g. pipe on crane'));
         add(el('div', { class: 'hint', text: 'A suspended load over 500 lb lifted more than 1 ft is a listed high-energy case. Otherwise ft-lb = lb × ft.' }));
       } else {
-        add(numField(e, 'weight', 'Weight', 'wUnit', WU, 'e.g. 300'));
-        add(numField(e, 'speed', 'Speed', 'sUnit', SU, 'e.g. 5'));
+        add(numField(e, 'weight', 'Estimated weight (lb/kg)', 'wUnit', WU, 'e.g. 300'));
+        add(numField(e, 'speed', 'Estimated speed', 'sUnit', SU, 'e.g. 5'));
         add(whatField(e, 'What is moving (optional)', 'e.g. cart'));
         add(el('div', { class: 'hint', text: 'ft-lb = ½ × (lb ÷ 32.174) × (ft/s)².' }));
       }
@@ -693,11 +697,11 @@ var EAP = (function () {
       add(seg([{ v: 'line3', t: 'Line 3 foam line' }, { v: 'tote', t: 'Tote supply side' }, { v: 'custom', t: 'Other' }], e.preset, function (v) { e.preset = v; if (v === 'line3' && !e.value) e.value = '800'; if (v === 'tote') e.value = ''; rebuild(e); }, 'small'));
       if (e.preset === 'line3') {
         add(el('div', { class: 'hint', text: 'Line 3 foam lines run 350 to 1,500 psi (typically about 800), per Maintenance: fluid-injection range, so a release is high energy.' }));
-        add(numField(e, 'value', 'Pressure (optional)', 'pUnit', [{ v: 'psi', t: 'psi' }, { v: 'kPa', t: 'kPa' }, { v: 'bar', t: 'bar' }], '800'));
+        add(numField(e, 'value', 'Estimated pressure (optional)', 'pUnit', [{ v: 'psi', t: 'psi' }, { v: 'kPa', t: 'kPa' }, { v: 'bar', t: 'bar' }], '800'));
       } else if (e.preset === 'tote') {
         add(el('div', { class: 'hint', text: 'Low-pressure tote supply side (for example a Part B drip at changeover) with the line depressurized: not high energy.' }));
       } else {
-        add(numField(e, 'value', 'Stored pressure', 'pUnit', [{ v: 'psi', t: 'psi' }, { v: 'kPa', t: 'kPa' }, { v: 'bar', t: 'bar' }], 'e.g. 120'));
+        add(numField(e, 'value', 'Estimated stored pressure', 'pUnit', [{ v: 'psi', t: 'psi' }, { v: 'kPa', t: 'kPa' }, { v: 'bar', t: 'bar' }], 'e.g. 120'));
         add(el('div', { class: 'hint', text: 'About 100 psi or more is the fluid-injection range, treated as high energy. A qualified person confirms stored energy.' }));
       }
       add(qpSeg(e, 'Qualified person says (optional override)'));
@@ -705,14 +709,14 @@ var EAP = (function () {
       add(el('label', { class: 'f', text: 'What was hot' }));
       add(seg([{ v: 'extruder', t: 'Extruder barrel, die or melt' }, { v: 'custom', t: 'Other surface or liquid' }], e.preset, function (v) { e.preset = v; if (v === 'extruder') e.value = e.tUnit === 'F' ? '392' : '200'; else e.value = ''; rebuild(e); }, 'small'));
       if (e.preset === 'extruder') add(el('div', { class: 'hint', text: 'All three lines: extruders run 170 to 230 °C (about 340 to 445 °F), well past the 150 °F (65 °C) line.' }));
-      add(numField(e, 'value', 'Temperature', 'tUnit', [{ v: 'C', t: '°C' }, { v: 'F', t: '°F' }], e.tUnit === 'F' ? 'e.g. 392' : 'e.g. 200'));
+      add(numField(e, 'value', 'Estimated temperature', 'tUnit', [{ v: 'C', t: '°C' }, { v: 'F', t: '°F' }], e.tUnit === 'F' ? 'e.g. 392' : 'e.g. 200'));
       add(el('label', { class: 'f', text: 'Contact of 2 seconds or more (or could be)?' }));
       add(seg([{ v: true, t: 'Yes' }, { v: false, t: 'No, brief only' }], e.contact2s, function (v) { e.contact2s = v; rebuild(e); }, 'small yn'));
       add(checkbox(e, 'steam', 'Steam release (any)', true));
       add(checkbox(e, 'fire', 'Fire with a sustained source of fuel', true));
       add(el('div', { class: 'hint', text: '150 °F (65 °C) or more for 2 s is high energy. Brief incidental contact with a warm surface below 65 °C is not.' }));
     } else if (t === 'electrical') {
-      add(numField(e, 'volts', 'Voltage', null, null, 'e.g. 120'));
+      add(numField(e, 'volts', 'Estimated voltage (V)', null, null, 'e.g. 120'));
       add(checkbox(e, 'arc', 'Arc flash', true));
       add(el('div', { class: 'hint', text: '50 V or more, or any arc flash, is high energy.' }));
     } else if (t === 'chemical') {
@@ -735,7 +739,7 @@ var EAP = (function () {
       add(seg([{ v: 'rotating', t: 'Heavy rotating equipment' }, { v: 'calc', t: 'Calculated energy' }], e.mode, function (v) { e.mode = v; rebuild(e); }, 'small'));
       add(whatField(e, 'Equipment (optional)', 'e.g. conveyor, spring'));
       if (e.mode === 'calc') {
-        add(numField(e, 'energy', 'Energy', 'eUnit', [{ v: 'ft-lb', t: 'ft-lb' }, { v: 'J', t: 'J' }], 'e.g. 300'));
+        add(numField(e, 'energy', 'Estimated energy', 'eUnit', [{ v: 'ft-lb', t: 'ft-lb' }, { v: 'J', t: 'J' }], 'e.g. 300'));
       } else add(el('div', { class: 'hint', text: 'Heavy rotating equipment beyond powered hand tools is a listed high-energy case.' }));
     } else if (t === 'other') {
       add(whatField(e, 'What (optional)', 'describe'));
@@ -744,10 +748,11 @@ var EAP = (function () {
       add(checkbox(e, 'arc', 'Arc flash'));
       add(checkbox(e, 'rotating', 'Heavy rotating equipment beyond powered hand tools'));
       add(checkbox(e, 'listedOther', 'Another listed high-energy case from the procedure'));
-      add(numField(e, 'energy', 'Or a calculated energy (optional)', 'eUnit', [{ v: 'ft-lb', t: 'ft-lb' }, { v: 'J', t: 'J' }], 'e.g. 300'));
+      add(numField(e, 'energy', 'Estimated energy (optional)', 'eUnit', [{ v: 'ft-lb', t: 'ft-lb' }, { v: 'J', t: 'J' }], 'e.g. 300'));
       add(checkbox(e, 'notHigh', 'No listed case applies: not high energy'));
     }
     var nt = el('input', { type: 'text', maxlength: '120', placeholder: 'Short note for the email (optional)', value: e.note || '', 'aria-label': 'Note', oninput: function () { e.note = nt.value; } });
+    add(el('div', { class: 'hint', text: 'Best estimate is fine. If unsure, round up.' }));
     add(el('label', { class: 'f', text: 'Note (optional, no names)' })); add(nt);
     return a;
   }
@@ -760,9 +765,9 @@ var EAP = (function () {
       return d;
     }
     if (ev.high === true) {
-      d.push(el('div', { class: 'badge hi' }, 'HIGH ENERGY' + (ev.ftlb !== null ? ': ' + EAP.fmt(ev.ftlb) + ' ft-lb (' + EAP.fmt(ev.joules) + ' J)' : ''), el('small', { text: ev.basis + (ev.ftlb !== null ? '. Line is more than 500 ft-lb (about 678 J).' : '') })));
+      d.push(el('div', { class: 'badge hi' }, 'HIGH ENERGY' + (ev.ftlb !== null ? ': ' + EAP.est(ev.ftlb) + ' ft-lb (' + EAP.est(ev.joules) + ' J)' : ''), el('small', { text: ev.basis + (ev.ftlb !== null ? '. Line is more than 500 ft-lb (about 678 J).' : '') })));
     } else if (ev.high === false) {
-      d.push(el('div', { class: 'badge lo' }, 'Not high energy' + (ev.ftlb !== null ? ': ' + EAP.fmt(ev.ftlb) + ' ft-lb (' + EAP.fmt(ev.joules) + ' J)' : ''), el('small', { text: ev.basis + (ev.ftlb !== null ? '. High energy is more than 500 ft-lb (about 678 J).' : '') })));
+      d.push(el('div', { class: 'badge lo' }, 'Not high energy' + (ev.ftlb !== null ? ': ' + EAP.est(ev.ftlb) + ' ft-lb (' + EAP.est(ev.joules) + ' J)' : ''), el('small', { text: ev.basis + (ev.ftlb !== null ? '. High energy is more than 500 ft-lb (about 678 J).' : '') })));
     } else {
       d.push(el('div', { class: 'badge un' }, 'Energy level not known yet', el('small', { text: 'Fill in the numbers above. If it stays unknown, this energy is a provisional P2.' })));
     }
@@ -822,6 +827,7 @@ var EAP = (function () {
         '<li><b>Q2 Exposure.</b> Was a person in reach, or could one reasonably have been?</li>' +
         '<li><b>Q3 Direct control.</b> Was one in place and working? <span class="ok">Counts:</span> lockout, machine guarding, hard barrier, fall protection, cover-up. <span class="bad">Never counts:</span> PPE, training, signs, rules, spotters.</li></ul>' +
         '<h4>The result</h4><ul><li><b>P3</b> = high energy + person in reach + no direct control. Objective.</li><li><b>P1</b> = high energy but a direct control held (still log it as a high-energy event), or nobody could be in reach, or first aid was the worst reasonable outcome.</li><li><b>P2</b> = not high energy but the worst reasonable outcome is medical aid or lost time with full recovery.</li><li>Facts not known yet = <b>provisional P2</b>. Rate it again once the facts are in.</li><li>Several energies: rate each, the <b>highest P</b> wins.</li><li><b>P is never lower than A.</b> A2 means at least P2. A3 means P3.</li></ul>' +
+        '<h4>Field estimates</h4><p>Weights, heights, pressures, temperatures, speeds and voltages you enter are <b>field estimates</b>. A best estimate is fine; if you are unsure, round up. HSE confirms the rating.</p>' +
         '<h4>Maths used</h4><ul><li>Gravity: ft-lb = weight (lb) × height (ft).</li><li>Motion: ft-lb = ½ × (lb ÷ 32.174) × (ft/s)².</li><li>1 ft-lb = 1.3558 J. 500 ft-lb ≈ 678 J. kg, m, km/h, kPa and bar are converted for you.</li></ul>' +
         '<h4>Not rated here</h4><p>Illness from long-term exposure (MDI sensitization, dust, noise) goes on the occupational illness track. The A/P rating does not decide Alberta OHS s.33 or WCB reporting; HSE decides those separately.</p>' +
         '<h4>Who rates</h4><p>A manager-level person (not a foreman) proposes the rating in the incident email with a one-line reason. HSE confirms or revises by reply-all. That email thread is the record.</p>' +

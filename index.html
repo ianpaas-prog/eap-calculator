@@ -1425,8 +1425,9 @@ var EAP = (function () {
     stayPut = false;
   }
   function bindVal(node, key) {
-    node.addEventListener('input', function () { S[key] = node.value; });
-    node.addEventListener('change', function () { S[key] = node.value; });
+    function onv() { S[key] = node.value; if (S.step === 3) schedulePreparePdf(); }
+    node.addEventListener('input', onv);
+    node.addEventListener('change', onv);
     return node;
   }
   function addPhotos(list) {
@@ -1547,7 +1548,7 @@ var EAP = (function () {
     var rec = EAP.buildTrendRecord(inputForCore(), fields);
     var base = EAP.dataFileName(fields.date, fields.location);
     if (kind === 'json') saveBlob(new Blob([EAP.buildTrendJson(rec)], { type: 'application/json' }), base + '.json');
-    else saveBlob(new Blob(['\ufeff' + EAP.buildTrendCsv(rec)], { type: 'text/csv;charset=utf-8' }), base + '.csv');
+    else csvSave();
   }
   function photoStrip() {
     var box = el('div', { class: 'photos' });
@@ -1731,17 +1732,87 @@ var EAP = (function () {
     });
   }
   function saveBlob(blob, filename) {
+    if (!blob) return '';
+    if (navigator.msSaveOrOpenBlob) { navigator.msSaveOrOpenBlob(blob, filename); return filename; }
     var url = URL.createObjectURL(blob);
     var a = document.createElement('a');
     a.href = url;
     a.download = filename;
     a.rel = 'noopener';
+    a.style.display = 'none';
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
-    setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 15000);
     return url;
   }
+  var MAILTO_AFTER_SAVE_MS = 700;
+  var pdfCache = { key: '', blob: null, name: '', gen: 0 };
+  var pdfInflight = null;
+  function pdfStateKey() {
+    return JSON.stringify({
+      f: reportFields(),
+      photos: S.photos.map(function (p) { return { id: p.id, w: p.w, h: p.h, exif: p.exif || null }; }),
+      hurt: S.hurt, damageAtLeast1000: S.damageAtLeast1000, A: S.A, noInjury: S.noInjury, energies: S.energies
+    });
+  }
+  function buildPdfBlob() {
+    var key = pdfStateKey();
+    if (pdfCache.blob && pdfCache.key === key) return Promise.resolve(pdfCache);
+    if (pdfInflight && pdfInflight.key === key) return pdfInflight.promise;
+    var gen = ++pdfCache.gen;
+    var fields = reportFields();
+    var cls = EAP.classifyEvent(inputForCore());
+    var res = cls.rating || {};
+    var txt = EAP.buildClassifyCopyText(inputForCore());
+    var fname = EAP.reportFileName(fields.date, fields.location);
+    var jobs = S.photos.map(function (p) { return loadDataImage(p.dataUrl); });
+    var promise = Promise.all(jobs).then(function (imgs) {
+      if (gen !== pdfCache.gen) return null;
+      var canvases = drawReportPages(cls, res, txt, fields, imgs);
+      return Promise.all(canvases.map(function (c) {
+        return canvasToJpeg(c, 0.85).then(function (jpeg) { return { jpeg: jpeg, w: c.width, h: c.height }; });
+      }));
+    }).then(function (pages) {
+      if (!pages || gen !== pdfCache.gen) return null;
+      var blob = pdfFromJpegs(pages);
+      pdfCache.key = key; pdfCache.blob = blob; pdfCache.name = fname; pdfCache.gen = gen;
+      window.__lastReportName = fname;
+      return pdfCache;
+    }).then(function (cache) {
+      if (pdfInflight && pdfInflight.gen === gen) pdfInflight = null;
+      return cache;
+    }, function (err) {
+      if (pdfInflight && pdfInflight.gen === gen) pdfInflight = null;
+      throw err;
+    });
+    pdfInflight = { key: key, gen: gen, promise: promise };
+    return promise;
+  }
+  function schedulePreparePdf() {
+    if (S.step !== 3) return;
+    if (schedulePreparePdf.t) clearTimeout(schedulePreparePdf.t);
+    schedulePreparePdf.t = setTimeout(function () { buildPdfBlob().catch(function () {}); }, 200);
+  }
+  function csvSave() {
+    var fields = reportFields();
+    var rec = EAP.buildTrendRecord(inputForCore(), fields);
+    var name = EAP.dataFileName(fields.date, fields.location) + '.csv';
+    saveBlob(new Blob(['\ufeff' + EAP.buildTrendCsv(rec)], { type: 'text/csv;charset=utf-8' }), name);
+    return name;
+  }
+  function openMailto(url) {
+    window.__mailtoOpenedAt = Date.now();
+    var a = document.createElement('a');
+    a.href = url;
+    a.target = '_blank';
+    a.rel = 'noopener';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+  }
+  window.__pdfReady = function () { return !!(pdfCache.blob && pdfCache.key === pdfStateKey()); };
+  window.__mailtoDelayMs = MAILTO_AFTER_SAVE_MS;
   function printCanvases(canvases, title) {
     var w = window.open('', '_blank');
     if (!w) return false;
@@ -1766,15 +1837,9 @@ var EAP = (function () {
     btn.disabled = true;
     var old = btn.textContent;
     btn.textContent = 'Saving report\u2026';
-    var jobs = S.photos.map(function (p) { return loadDataImage(p.dataUrl); });
-    Promise.all(jobs).then(function (imgs) {
-      var canvases = drawReportPages(cls, res, txt, fields, imgs);
-      return Promise.all(canvases.map(function (c) {
-        return canvasToJpeg(c, 0.85).then(function (jpeg) { return { jpeg: jpeg, w: c.width, h: c.height, canvas: c }; });
-      }));
-    }).then(function (pages) {
-      var blob = pdfFromJpegs(pages);
-      saveBlob(blob, fname + '.pdf');
+    var ready = (pdfCache.blob && pdfCache.key === pdfStateKey()) ? Promise.resolve(pdfCache) : buildPdfBlob();
+    ready.then(function (cache) {
+      if (cache && cache.blob) saveBlob(cache.blob, cache.name + '.pdf');
       btn.disabled = false;
       btn.textContent = 'Report saved \u2014 attach it to the email';
       setTimeout(function () { if (btn.textContent.indexOf('Report saved') === 0) btn.textContent = old; }, 4000);
@@ -1790,16 +1855,36 @@ var EAP = (function () {
       }
     });
   }
-  function startReportEmail() {
+  var NOTE_BEFORE = 'This also saves the report (PDF) and the data (CSV) to this phone. Attach them before sending.';
+  var NOTE_AFTER = 'The report and data were saved to this phone. Attach them before sending.';
+  function setMailNote(text) {
+    var n = document.getElementById('mail-note');
+    if (n) n.textContent = text;
+  }
+  function startReportEmail(btn) {
     var m = EAP.buildReportEmail(inputForCore(), reportFields());
     window.__lastMailto = m.mailto;
     window.__lastEmail = m;
-    var a = document.createElement('a');
-    a.href = m.mailto;
-    a.rel = 'noopener';
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
+    var csvName = csvSave();
+    function finish(pdfName) {
+      window.__lastAutoSaves = { csv: csvName, pdf: pdfName || '', mailto: m.mailto };
+      setMailNote(NOTE_AFTER);
+      if (btn) { btn.disabled = false; btn.textContent = 'Start report email'; }
+      setTimeout(function () { openMailto(m.mailto); }, MAILTO_AFTER_SAVE_MS);
+    }
+    var key = pdfStateKey();
+    if (pdfCache.blob && pdfCache.key === key) {
+      var pdfName = pdfCache.name + '.pdf';
+      saveBlob(pdfCache.blob, pdfName);
+      finish(pdfName);
+      return;
+    }
+    if (btn) { btn.disabled = true; btn.textContent = 'Saving report and data\u2026'; }
+    buildPdfBlob().then(function (cache) {
+      var pdfName = '';
+      if (cache && cache.blob) { pdfName = cache.name + '.pdf'; saveBlob(cache.blob, pdfName); }
+      finish(pdfName);
+    }).catch(function () { finish(''); });
   }
   function step3() {
     var cls = EAP.classifyEvent(inputForCore());
@@ -1860,9 +1945,9 @@ var EAP = (function () {
     saveBtn.addEventListener('click', function () { saveReport(cls, res, txt, saveBtn); });
     a.push(saveBtn);
     var emailBtn = el('button', { type: 'button', class: 'btn red', id: 'start-report-email', text: 'Start report email' });
-    emailBtn.addEventListener('click', function () { startReportEmail(); });
+    emailBtn.addEventListener('click', function () { startReportEmail(emailBtn); });
     a.push(emailBtn);
-    a.push(el('div', { class: 'mailnote', text: 'Attach your photos or saved report before sending.' }));
+    a.push(el('div', { class: 'mailnote', id: 'mail-note', text: NOTE_BEFORE }));
     a.push(el('div', { class: 'row' },
       el('button', { type: 'button', class: 'btn ghost', id: 'download-csv', text: 'Download data (CSV)', onclick: function () { downloadData('csv'); } }),
       el('button', { type: 'button', class: 'btn ghost', id: 'download-json', text: 'JSON copy', onclick: function () { downloadData('json'); } })));
@@ -1872,9 +1957,10 @@ var EAP = (function () {
     a.push(el('pre', { class: 'copy', id: 'copytext', text: txt }));
     a.push(el('div', { class: 'row' },
       el('button', { type: 'button', class: 'btn ghost', text: 'Back', onclick: function () { S.step = 2; render(); } }),
-      el('button', { type: 'button', class: 'btn ghost', text: 'Start over', onclick: function () { stopLocation(); S = emptyState(); render(); } })));
+      el('button', { type: 'button', class: 'btn ghost', text: 'Start over', onclick: function () { stopLocation(); pdfCache = { key: '', blob: null, name: '', gen: pdfCache.gen + 1 }; pdfInflight = null; S = emptyState(); render(); } })));
     a.push(el('div', { class: 'hint', text: 'Next: send the proposed type and rating in the notification email. HSE confirms or revises by reply-all. That thread is the record.' }));
     a.push(howItWorks(false));
+    schedulePreparePdf();
     return a;
   }
   var stayPut = false;

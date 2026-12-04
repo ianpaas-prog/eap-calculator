@@ -106,6 +106,12 @@ input[type=date]:focus,input[type=time]:focus,textarea:focus{outline:3px solid #
 .filebtn{position:relative;overflow:hidden}
 .filebtn input[type=file]{position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer;font-size:0}
 .mailnote{font-size:13.5px;color:var(--mut);margin:6px 0 10px}
+.geo{margin-top:10px;border-top:1px solid var(--line);padding-top:10px}
+.geo .acc{font-size:22px;font-weight:700;margin:2px 0}
+.geo .acc.good{color:var(--green)}.geo .acc.warn{color:var(--red)}
+.geo .ll{font-size:15px}
+.geo a{color:var(--navy2);font-weight:700}
+.exif{font-size:12px;color:var(--mut);margin-top:4px}
 </style>
 </head>
 <body>
@@ -618,17 +624,355 @@ var EAP = (function () {
     return EMAIL_CLASS[kind] || '';
   }
 
+  var GEO_SAMPLE_MS = 15000;
+  var GEO_GOOD_ACCURACY_M = 5;
+  var GEO_WARN_ACCURACY_M = 10;
+  var LOCATION_PRIVACY = 'Location is only used if you allow it and stays in your report and email.';
+  var CSV_HEADER = [
+    'Date', 'Time', 'Shift', 'Location', 'Classification', 'ClassificationLabel',
+    'Rating', 'A', 'P', 'Provisional', 'EnergyTypes', 'EnergyFtLb',
+    'PhotoCount', 'PhotoExifTimes', 'PhotoMakeModel', 'PhotoGPS',
+    'DeviceLatitude', 'DeviceLongitude', 'DeviceAccuracyM', 'DeviceLocationTime',
+    'MapsLink', 'Description', 'ReportedBy'
+  ];
+
+  function formatLatLon(v) {
+    if (v === null || v === undefined || v === '' || !isFinite(Number(v))) return '';
+    return Number(v).toFixed(6);
+  }
+
+  function formatAccuracyM(m) {
+    if (m === null || m === undefined || m === '' || !isFinite(Number(m))) return '';
+    var n = Number(m);
+    if (n >= 10) return String(Math.round(n));
+    var t = Math.round(n * 10) / 10;
+    return String(t);
+  }
+
+  function mapsUrl(lat, lon) {
+    var q = formatLatLon(lat) + ',' + formatLatLon(lon);
+    if (!q || q.charAt(0) === ',') return '';
+    return 'https://maps.google.com/?q=' + encodeURIComponent(q);
+  }
+
+  function formatExifDate(s) {
+    if (!s) return '';
+    var m = /^(\d{4}):(\d{2}):(\d{2})(?:\s+(\d{2}:\d{2}(?::\d{2})?))?/.exec(String(s).trim());
+    if (!m) return String(s).trim();
+    return m[2] + '/' + m[3] + '/' + m[1] + (m[4] ? ' ' + m[4] : '');
+  }
+
+  function formatDateTimeStamp(ts) {
+    if (ts === null || ts === undefined || ts === '') return '';
+    var d = (typeof ts.getFullYear === 'function') ? ts : new Date(ts);
+    if (!isFinite(d.getTime())) return '';
+    return formatDateMDY(d) + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds());
+  }
+
+  function emptyExif() {
+    return { dateTimeOriginal: '', dateTime: '', make: '', model: '', lat: null, lon: null };
+  }
+
+  function parseJpegExif(input) {
+    var out = emptyExif();
+    try {
+      if (input === null || input === undefined) return out;
+      var u = input instanceof Uint8Array ? input : new Uint8Array(input);
+      if (u.length < 12 || u[0] !== 0xFF || u[1] !== 0xD8) return out;
+      var i = 2;
+      while (i + 4 <= u.length) {
+        if (u[i] !== 0xFF) { i++; continue; }
+        var marker = u[i + 1];
+        if (marker === 0xDA || marker === 0xD9) break;
+        if (marker === 0x01 || (marker >= 0xD0 && marker <= 0xD8)) { i += 2; continue; }
+        if (marker === 0x00 || marker === 0xFF) { i++; continue; }
+        var len = (u[i + 2] << 8) | u[i + 3];
+        if (len < 2 || i + 2 + len > u.length) break;
+        if (marker === 0xE1) {
+          var got = parseExifApp1(u, i + 4, len - 2, out);
+          if (got) return out;
+        }
+        i += 2 + len;
+      }
+      return out;
+    } catch (err) {
+      return emptyExif();
+    }
+  }
+
+  function parseExifApp1(u, start, size, out) {
+    if (size < 14) return false;
+    if (u[start] !== 0x45 || u[start + 1] !== 0x78 || u[start + 2] !== 0x69 || u[start + 3] !== 0x66) return false;
+    if (u[start + 4] !== 0 || u[start + 5] !== 0) return false;
+    var tiff = start + 6;
+    var le;
+    if (u[tiff] === 0x49 && u[tiff + 1] === 0x49) le = true;
+    else if (u[tiff] === 0x4D && u[tiff + 1] === 0x4D) le = false;
+    else return false;
+    function ru16(o) {
+      if (o + 1 >= u.length) return 0;
+      return le ? (u[o] | (u[o + 1] << 8)) & 0xFFFF : ((u[o] << 8) | u[o + 1]) & 0xFFFF;
+    }
+    function ru32(o) {
+      if (o + 3 >= u.length) return 0;
+      return le
+        ? ((u[o]) | (u[o + 1] << 8) | (u[o + 2] << 16) | (u[o + 3] << 24)) >>> 0
+        : ((u[o] << 24) | (u[o + 1] << 16) | (u[o + 2] << 8) | u[o + 3]) >>> 0;
+    }
+    function ri32(o) {
+      var v = ru32(o);
+      return v > 0x7FFFFFFF ? v - 0x100000000 : v;
+    }
+    if (ru16(tiff + 2) !== 42) return false;
+    var tiffEnd = start + size;
+    function inRange(o, n) { return o >= tiff && o + n <= Math.min(u.length, tiffEnd); }
+    function readAscii(valOff, count) {
+      if (count <= 0 || !inRange(valOff, Math.min(count, 1024))) return '';
+      var n = Math.min(count, 1024), chars = [], k;
+      for (k = 0; k < n; k++) {
+        var ch = u[valOff + k];
+        if (ch === 0) break;
+        chars.push(String.fromCharCode(ch));
+      }
+      return chars.join('').trim();
+    }
+    function typeSize(typ) {
+      return typ === 3 ? 2 : typ === 4 || typ === 9 ? 4 : typ === 5 || typ === 10 ? 8 : 1;
+    }
+    function dataOffset(entryOff, typ, count) {
+      var bytes = typeSize(typ) * count;
+      if (bytes <= 4) return entryOff + 8;
+      return tiff + ru32(entryOff + 8);
+    }
+    function readRational(o, signed) {
+      if (!inRange(o, 8)) return null;
+      var num = signed ? ri32(o) : ru32(o), den = signed ? ri32(o + 4) : ru32(o + 4);
+      if (!den) return null;
+      return num / den;
+    }
+    function readIFD(ifdOff) {
+      var map = {}, count, e, tag, typ, cnt, off, k, arr, v;
+      if (!inRange(ifdOff, 2)) return map;
+      count = ru16(ifdOff);
+      if (count > 128 || !inRange(ifdOff, 2 + count * 12 + 4)) return map;
+      for (e = 0; e < count; e++) {
+        off = ifdOff + 2 + e * 12;
+        tag = ru16(off); typ = ru16(off + 2); cnt = ru32(off + 4);
+        if (!cnt || cnt > 256) continue;
+        var d = dataOffset(off, typ, cnt);
+        if (typ === 2) {
+          map[tag] = readAscii(d, cnt);
+        } else if (typ === 5 || typ === 10) {
+          arr = [];
+          for (k = 0; k < cnt; k++) {
+            v = readRational(d + k * 8, typ === 10);
+            if (v === null) { arr = null; break; }
+            arr.push(v);
+          }
+          if (arr) map[tag] = cnt === 1 ? arr[0] : arr;
+        } else if (typ === 3) {
+          arr = [];
+          for (k = 0; k < cnt; k++) arr.push(ru16(d + k * 2));
+          map[tag] = cnt === 1 ? arr[0] : arr;
+        } else if (typ === 4) {
+          map[tag] = ru32(d);
+        }
+      }
+      return map;
+    }
+    var ifd0off = tiff + ru32(tiff + 4);
+    var ifd0 = readIFD(ifd0off);
+    if (ifd0[0x010F]) out.make = ifd0[0x010F];
+    if (ifd0[0x0110]) out.model = ifd0[0x0110];
+    if (ifd0[0x0132]) out.dateTime = ifd0[0x0132];
+    if (ifd0[0x8769]) {
+      var exif = readIFD(tiff + ifd0[0x8769]);
+      if (exif[0x9003]) out.dateTimeOriginal = exif[0x9003];
+    }
+    if (!out.dateTimeOriginal && out.dateTime) out.dateTimeOriginal = out.dateTime;
+    if (ifd0[0x8825]) {
+      var gps = readIFD(tiff + ifd0[0x8825]);
+      function dec(arr, ref) {
+        if (!arr || !arr.length) return null;
+        var deg = arr[0] || 0, min = arr[1] || 0, sec = arr[2] || 0;
+        var d = deg + min / 60 + sec / 3600;
+        if (!isFinite(d)) return null;
+        var r = String(ref || '').charAt(0).toUpperCase();
+        if (r === 'S' || r === 'W') d = -d;
+        return d;
+      }
+      var lat = dec(gps[2], gps[1]), lon = dec(gps[4], gps[3]);
+      if (lat !== null && lon !== null) { out.lat = lat; out.lon = lon; }
+    }
+    return true;
+  }
+
+  function geoReadingFromPosition(pos) {
+    if (!pos || !pos.coords) return null;
+    var lat = Number(pos.coords.latitude), lon = Number(pos.coords.longitude), acc = Number(pos.coords.accuracy);
+    if (!isFinite(lat) || !isFinite(lon)) return null;
+    return {
+      lat: lat,
+      lon: lon,
+      accuracy: isFinite(acc) ? acc : null,
+      timestamp: pos.timestamp || Date.now()
+    };
+  }
+
+  function considerGeoReading(best, next) {
+    if (!next) return best || null;
+    if (!best) return next;
+    if (!isFinite(next.accuracy)) return best;
+    if (!isFinite(best.accuracy) || next.accuracy < best.accuracy) return next;
+    return best;
+  }
+
+  function geoShouldStop(best, startedAt, now) {
+    if (best && isFinite(best.accuracy) && best.accuracy <= GEO_GOOD_ACCURACY_M) return 'good';
+    if (isFinite(startedAt) && isFinite(now) && now - startedAt >= GEO_SAMPLE_MS) return 'timeout';
+    return '';
+  }
+
+  function geoAccuracyWarns(acc) {
+    return isFinite(acc) && acc > GEO_WARN_ACCURACY_M;
+  }
+
+  function geoErrorStatus(err) {
+    var code = err && err.code;
+    if (code === 1) return 'denied';
+    if (code === 3) return 'timeout';
+    return 'unavailable';
+  }
+
+  function csvEscape(v) {
+    var s = v === null || v === undefined ? '' : String(v);
+    if (/[",\r\n]/.test(s)) return '"' + s.replace(/"/g, '""') + '"';
+    return s;
+  }
+
+  function dataFileName(date, location) {
+    var d = formatDateFile(date) || formatDateFile(todayMDY());
+    var loc = sanitizeFilePart(location);
+    return loc ? ('EAP Data ' + d + ' ' + loc) : ('EAP Data ' + d);
+  }
+
+  function energyTrend(rating) {
+    var types = [], ftlbs = [], display = [], list, i, r, ft;
+    list = (rating && rating.perEnergy) ? rating.perEnergy : [];
+    for (i = 0; i < list.length; i++) {
+      r = list[i];
+      if (r.excluded) continue;
+      types.push(r.label || '');
+      ft = r.ev && r.ev.ftlb;
+      if (ft !== null && ft !== undefined && isFinite(ft)) {
+        var n = Math.round(ft * 10) / 10;
+        ftlbs.push(String(n));
+        display.push((r.label || '') + ' (est. ' + fmt(ft) + ' ft-lb)');
+      } else {
+        ftlbs.push('');
+        display.push(r.label || '');
+      }
+    }
+    return { types: types.join('; '), ftlb: ftlbs.join('; '), display: display.join('; ') };
+  }
+
+  function buildTrendRecord(input, fields) {
+    fields = fields || {};
+    var c = classifyEvent(input || {});
+    var rating = c.rating || {};
+    var en = energyTrend(rating);
+    var photos = fields.photos || [];
+    var times = [], makes = [], pgps = [], i, ex, mm;
+    for (i = 0; i < photos.length; i++) {
+      ex = photos[i] && photos[i].exif ? photos[i].exif : {};
+      if (ex.dateTimeOriginal || ex.dateTime) times.push(formatExifDate(ex.dateTimeOriginal || ex.dateTime));
+      mm = ((ex.make || '') + ' ' + (ex.model || '')).trim();
+      if (mm) makes.push(mm);
+      if (ex.lat !== null && ex.lat !== undefined && ex.lon !== null && ex.lon !== undefined && isFinite(ex.lat) && isFinite(ex.lon)) {
+        pgps.push(formatLatLon(ex.lat) + ',' + formatLatLon(ex.lon));
+      }
+    }
+    var loc = fields.deviceLoc, dlat = '', dlon = '', dacc = '', dtime = '', maps = '';
+    if (loc && isFinite(loc.lat) && isFinite(loc.lon)) {
+      dlat = formatLatLon(loc.lat);
+      dlon = formatLatLon(loc.lon);
+      dacc = formatAccuracyM(loc.accuracy);
+      dtime = formatDateTimeStamp(loc.timestamp);
+      maps = mapsUrl(loc.lat, loc.lon);
+    } else if (pgps.length) {
+      var parts = pgps[0].split(',');
+      maps = mapsUrl(parseFloat(parts[0]), parseFloat(parts[1]));
+    }
+    return {
+      Date: formatDateMDY(fields.date),
+      Time: String(fields.time || '').trim(),
+      Shift: String(fields.shift || '').trim(),
+      Location: String(fields.location || '').trim(),
+      Classification: emailClassification(c.kind),
+      ClassificationLabel: c.label || '',
+      Rating: rating.code || '',
+      A: rating.A !== null && rating.A !== undefined ? String(rating.A) : '',
+      P: rating.P !== null && rating.P !== undefined ? String(rating.P) : '',
+      Provisional: rating.provisional ? 'yes' : 'no',
+      EnergyTypes: en.types,
+      EnergyFtLb: en.ftlb,
+      EnergyDisplay: en.display,
+      PhotoCount: String(photos.length),
+      PhotoExifTimes: times.join('; '),
+      PhotoMakeModel: makes.join('; '),
+      PhotoGPS: pgps.join('; '),
+      DeviceLatitude: dlat,
+      DeviceLongitude: dlon,
+      DeviceAccuracyM: dacc,
+      DeviceLocationTime: dtime,
+      MapsLink: maps,
+      Description: String(fields.description || '').trim(),
+      ReportedBy: String(fields.reportedBy || '').trim()
+    };
+  }
+
+  function buildTrendCsv(record) {
+    var row = CSV_HEADER.map(function (h) { return csvEscape(record[h]); });
+    return CSV_HEADER.join(',') + '\r\n' + row.join(',') + '\r\n';
+  }
+
+  function buildTrendJson(record) {
+    var obj = {}, i, h;
+    for (i = 0; i < CSV_HEADER.length; i++) { h = CSV_HEADER[i]; obj[h] = record[h] === undefined ? '' : record[h]; }
+    return JSON.stringify(obj, null, 2);
+  }
+
+  function trendLines(rec) {
+    var lines = [];
+    if (rec.Shift) lines.push('Shift: ' + rec.Shift);
+    if (rec.EnergyDisplay) lines.push('Energies: ' + rec.EnergyDisplay);
+    else if (rec.EnergyTypes) lines.push('Energies: ' + rec.EnergyTypes);
+    if (rec.PhotoCount && rec.PhotoCount !== '0') {
+      lines.push('Photos: ' + rec.PhotoCount);
+      if (rec.PhotoExifTimes) lines.push('Photo times: ' + rec.PhotoExifTimes);
+      if (rec.PhotoMakeModel) lines.push('Photo camera: ' + rec.PhotoMakeModel);
+      if (rec.PhotoGPS) lines.push('Photo GPS: ' + rec.PhotoGPS);
+    }
+    if (rec.DeviceLatitude && rec.DeviceLongitude) {
+      var acc = rec.DeviceAccuracyM ? ' (\u00b1' + rec.DeviceAccuracyM + ' m)' : '';
+      lines.push('Device GPS: ' + rec.DeviceLatitude + ', ' + rec.DeviceLongitude + acc);
+    }
+    if (rec.MapsLink) lines.push('Maps: ' + rec.MapsLink);
+    return lines;
+  }
+
   function buildReportEmail(input, fields, opt) {
     fields = fields || {};
     opt = opt || {};
     var c = classifyEvent(input || {});
     var rating = (c.rating && c.rating.code) ? c.rating.code : '';
     var cls = emailClassification(c.kind);
-    var date = formatDateMDY(fields.date);
-    var loc = String(fields.location || '').trim();
-    var time = String(fields.time || '').trim();
-    var reportedBy = String(fields.reportedBy || '').trim();
-    var description = String(fields.description || '').trim();
+    var rec = buildTrendRecord(input, fields);
+    var date = rec.Date;
+    var loc = rec.Location;
+    var time = rec.Time;
+    var reportedBy = rec.ReportedBy;
+    var description = rec.Description;
     var head = (cls + (rating ? ' ' + rating : '')).trim();
     var subjectParts = [];
     if (head) subjectParts.push(head);
@@ -641,9 +985,14 @@ var EAP = (function () {
     if (c.label) lines.push('Event type: ' + c.label + '.');
     if (date) lines.push('Date: ' + date);
     if (time) lines.push('Time: ' + time);
+    if (rec.Shift) lines.push('Shift: ' + rec.Shift);
     if (loc) lines.push('Location: ' + loc);
     if (reportedBy) lines.push('Reported by: ' + reportedBy);
     if (description) lines.push('Description: ' + description);
+    var extra = trendLines(rec);
+    // trendLines already includes Shift and Energies; avoid duplicating Shift
+    extra = extra.filter(function (ln) { return ln.indexOf('Shift:') !== 0; });
+    if (extra.length) lines = lines.concat(extra);
     lines.push('');
     var answers = buildClassifyCopyText(input || {});
     if (answers) lines.push(answers);
@@ -669,7 +1018,8 @@ var EAP = (function () {
       classification: cls,
       rating: rating,
       kind: c.kind || '',
-      label: c.label || ''
+      label: c.label || '',
+      record: rec
     };
   }
 
@@ -683,7 +1033,14 @@ var EAP = (function () {
     RESPONSE: RESPONSE, RULE_TEXT: RULE_TEXT, aText: aText,
     HSE_INBOX: HSE_INBOX, EMAIL_BODY_MAX: EMAIL_BODY_MAX, EMAIL_CLASS: EMAIL_CLASS,
     formatDateMDY: formatDateMDY, formatDateFile: formatDateFile, todayMDY: todayMDY,
-    reportFileName: reportFileName, emailClassification: emailClassification, buildReportEmail: buildReportEmail
+    reportFileName: reportFileName, emailClassification: emailClassification, buildReportEmail: buildReportEmail,
+    GEO_SAMPLE_MS: GEO_SAMPLE_MS, GEO_GOOD_ACCURACY_M: GEO_GOOD_ACCURACY_M, GEO_WARN_ACCURACY_M: GEO_WARN_ACCURACY_M,
+    LOCATION_PRIVACY: LOCATION_PRIVACY, CSV_HEADER: CSV_HEADER,
+    formatLatLon: formatLatLon, formatAccuracyM: formatAccuracyM, mapsUrl: mapsUrl, formatExifDate: formatExifDate,
+    parseJpegExif: parseJpegExif, geoReadingFromPosition: geoReadingFromPosition,
+    considerGeoReading: considerGeoReading, geoShouldStop: geoShouldStop, geoAccuracyWarns: geoAccuracyWarns,
+    geoErrorStatus: geoErrorStatus, csvEscape: csvEscape, dataFileName: dataFileName,
+    buildTrendRecord: buildTrendRecord, buildTrendCsv: buildTrendCsv, buildTrendJson: buildTrendJson, trendLines: trendLines
   };
 })();
 
@@ -962,7 +1319,8 @@ var EAP = (function () {
       step: 0, hurt: null, damageAtLeast1000: null, A: null, noInjury: false,
       energies: [], nid: 1, picker: false, copied: false,
       date: '', time: '', location: '', description: '', reportedBy: '',
-      photos: [], photoN: 1
+      photos: [], photoN: 1, shift: '',
+      geo: { status: 'idle', best: null, error: '' }
     };
   }
   function isInjury() { return S.hurt === true; }
@@ -1054,7 +1412,8 @@ var EAP = (function () {
     return kind === 'upset' ? 'etype upset' : kind === 'upset_held' ? 'etype held' : kind === 'pd' ? 'etype pd' : kind === 'near_miss_provisional' ? 'etype provnm' : 'etype';
   }
   function reportFields() {
-    return { date: S.date || '', time: S.time || '', location: S.location || '', description: S.description || '', reportedBy: S.reportedBy || '' };
+    return { date: S.date || '', time: S.time || '', shift: S.shift || '', location: S.location || '', description: S.description || '', reportedBy: S.reportedBy || '',
+      photos: S.photos, deviceLoc: S.geo && S.geo.best ? S.geo.best : null };
   }
   function todayISO() {
     var d = EAP.todayMDY().split('/');
@@ -1081,6 +1440,11 @@ var EAP = (function () {
       if (!file) return;
       if (file.type && file.type.indexOf('image/') !== 0) return;
       pending++;
+      var exif = null;
+      var raw = new FileReader();
+      raw.onload = function () { exif = EAP.parseJpegExif(raw.result); };
+      raw.onerror = function () { exif = null; };
+      raw.onloadend = function () { fr.readAsDataURL(file); };
       var fr = new FileReader();
       fr.onload = function () {
         var img = new Image();
@@ -1094,17 +1458,96 @@ var EAP = (function () {
           var c = document.createElement('canvas');
           c.width = w; c.height = h;
           c.getContext('2d').drawImage(img, 0, 0, w, h);
-          S.photos.push({ id: S.photoN++, name: file.name || ('photo ' + S.photoN), dataUrl: c.toDataURL('image/jpeg', 0.85), w: w, h: h });
+          S.photos.push({ id: S.photoN++, name: file.name || ('photo ' + S.photoN), dataUrl: c.toDataURL('image/jpeg', 0.85), w: w, h: h, exif: exif || EAP.parseJpegExif(null) });
           doneOne();
         };
         img.onerror = doneOne;
         img.src = fr.result;
       };
       fr.onerror = doneOne;
-      fr.readAsDataURL(file);
+      raw.readAsArrayBuffer(file);
     }
     for (var i = 0; i < list.length; i++) one(list[i]);
-    if (pending === 0) return;
+    if (pending && S.geo.status === 'idle') startLocation();
+  }
+  var geoWatch = null, geoTimer = null;
+  function stopLocation() {
+    if (geoWatch !== null && navigator.geolocation) { try { navigator.geolocation.clearWatch(geoWatch); } catch (x) {} }
+    geoWatch = null;
+    if (geoTimer) clearTimeout(geoTimer);
+    geoTimer = null;
+  }
+  function finishLocation(reason) {
+    stopLocation();
+    S.geo.status = S.geo.best ? 'done' : (reason === 'timeout' ? 'timeout' : S.geo.status);
+    if (S.step === 3) refreshStay();
+  }
+  function startLocation() {
+    stopLocation();
+    if (!navigator.geolocation || !navigator.geolocation.watchPosition) {
+      S.geo = { status: 'unavailable', best: null, error: 'This browser cannot share location.' };
+      if (S.step === 3) refreshStay();
+      return;
+    }
+    S.geo = { status: 'sampling', best: null, error: '', startedAt: Date.now() };
+    if (S.step === 3) refreshStay();
+    try {
+      geoWatch = navigator.geolocation.watchPosition(function (pos) {
+        S.geo.best = EAP.considerGeoReading(S.geo.best, EAP.geoReadingFromPosition(pos));
+        var stop = EAP.geoShouldStop(S.geo.best, S.geo.startedAt, Date.now());
+        if (stop) finishLocation(stop); else if (S.step === 3) refreshStay();
+      }, function (err) {
+        var st = EAP.geoErrorStatus(err);
+        if (st === 'denied') {
+          stopLocation();
+          if (!S.geo.best) { S.geo.status = 'denied'; S.geo.error = 'Location permission was not given. The report works without it.'; }
+          else S.geo.status = 'done';
+          if (S.step === 3) refreshStay();
+          return;
+        }
+        if (S.geo.best) return;
+        stopLocation();
+        S.geo.status = st;
+        S.geo.error = st === 'timeout' ? 'No location fix yet. The report works without it.' : 'Location is unavailable. The report works without it.';
+        if (S.step === 3) refreshStay();
+      }, { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 });
+    } catch (x) {
+      S.geo = { status: 'unavailable', best: null, error: 'Location is unavailable. The report works without it.' };
+      if (S.step === 3) refreshStay();
+      return;
+    }
+    geoTimer = setTimeout(function () { finishLocation('timeout'); }, EAP.GEO_SAMPLE_MS);
+  }
+  window.__eapStartLocation = startLocation;
+  function geoBlock() {
+    var g = S.geo, b = g.best, kids = [];
+    kids.push(el('div', { class: 'q', text: 'Location' }));
+    kids.push(el('div', { class: 'hint', text: EAP.LOCATION_PRIVACY }));
+    if (b) {
+      var warn = EAP.geoAccuracyWarns(b.accuracy);
+      kids.push(el('div', { class: 'acc ' + (warn ? 'warn' : 'good'), id: 'geo-accuracy', text: 'Accuracy ±' + EAP.formatAccuracyM(b.accuracy) + ' m' + (g.status === 'sampling' ? ' (improving…)' : '') }));
+      kids.push(el('div', { class: 'll', id: 'geo-latlon', text: EAP.formatLatLon(b.lat) + ', ' + EAP.formatLatLon(b.lon) }));
+      kids.push(el('div', { class: 'll' }, el('a', { href: EAP.mapsUrl(b.lat, b.lon), target: '_blank', rel: 'noopener', id: 'geo-maps', text: 'Open in Google Maps' })));
+      if (warn && g.status !== 'sampling') kids.push(el('div', { class: 'note', id: 'geo-warn', text: 'Location is only accurate to ±' + EAP.formatAccuracyM(b.accuracy) + ' m. For a better fix, step outside or away from steel buildings and racks, then retry.' }));
+    } else if (g.status === 'sampling') {
+      kids.push(el('div', { class: 'll', id: 'geo-status', text: 'Getting the most precise location (up to 15 s)…' }));
+    } else if (g.error) {
+      kids.push(el('div', { class: 'note', id: 'geo-status', text: g.error }));
+    }
+    if (g.status === 'sampling') {
+      kids.push(el('button', { type: 'button', class: 'btn ghost', id: 'geo-stop', text: 'Use this location now', onclick: function () { finishLocation('user'); } }));
+    } else {
+      var label = b ? 'Retry location' : (g.status === 'idle' ? 'Add my location' : 'Retry location');
+      kids.push(el('button', { type: 'button', class: 'btn ghost', id: 'geo-btn', text: label, onclick: startLocation }));
+    }
+    return el('div', { class: 'geo', id: 'geo-card' }, kids);
+  }
+  function downloadData(kind) {
+    var fields = reportFields();
+    var rec = EAP.buildTrendRecord(inputForCore(), fields);
+    var base = EAP.dataFileName(fields.date, fields.location);
+    if (kind === 'json') saveBlob(new Blob([EAP.buildTrendJson(rec)], { type: 'application/json' }), base + '.json');
+    else saveBlob(new Blob(['\ufeff' + EAP.buildTrendCsv(rec)], { type: 'text/csv;charset=utf-8' }), base + '.csv');
   }
   function photoStrip() {
     var box = el('div', { class: 'photos' });
@@ -1116,7 +1559,16 @@ var EAP = (function () {
       });
       box.appendChild(el('div', { class: 'thumb' }, el('img', { src: p.dataUrl, alt: p.name }), rm));
     });
-    return box;
+    var info = el('div', { class: 'exif', id: 'photo-exif' });
+    S.photos.forEach(function (p, i) {
+      var ex = p.exif || {}, bits = [];
+      if (ex.dateTimeOriginal) bits.push(EAP.formatExifDate(ex.dateTimeOriginal));
+      if (ex.lat !== null && ex.lat !== undefined) bits.push('GPS ' + EAP.formatLatLon(ex.lat) + ', ' + EAP.formatLatLon(ex.lon));
+      var mm = ((ex.make || '') + ' ' + (ex.model || '')).trim();
+      if (mm) bits.push(mm);
+      info.appendChild(el('div', { text: 'Photo ' + (i + 1) + ': ' + (bits.length ? bits.join(' \u00b7 ') : 'no photo data (time/GPS) in this file') }));
+    });
+    return el('div', null, box, info);
   }
   function encLatin(s) {
     var u = new Uint8Array(s.length);
@@ -1240,6 +1692,8 @@ var EAP = (function () {
     if (fields.reportedBy) bits.push('Reported by: ' + fields.reportedBy);
     if (bits.length) { page.y += 8; addText(bits.join('\n'), '16px Arial, Helvetica, sans-serif', '#14213D', 24); }
     if (fields.description) addText('Description: ' + fields.description, '16px Arial, Helvetica, sans-serif', '#14213D', 24);
+    var trend = EAP.trendLines(EAP.buildTrendRecord(inputForCore(), fields));
+    if (trend.length) { page.y += 6; addText(trend.join('\n'), '15px Arial, Helvetica, sans-serif', '#14213D', 22); }
     page.y += 10;
     addText(txt, '15px Arial, Helvetica, sans-serif', '#14213D', 22);
     if (photoImgs && photoImgs.length) {
@@ -1375,6 +1829,11 @@ var EAP = (function () {
     if (!S.date) S.date = todayISO();
     var dateInp = bindVal(el('input', { type: 'date', value: S.date, 'aria-label': 'Date' }), 'date');
     var timeInp = bindVal(el('input', { type: 'time', value: S.time, 'aria-label': 'Time' }), 'time');
+    var shiftSel = el('select', { 'aria-label': 'Shift' });
+    [['', 'Not set'], ['Days', 'Days'], ['Nights', 'Nights'], ['Other', 'Other']].forEach(function (o) {
+      var op = el('option', { value: o[0], text: o[1] }); if (S.shift === o[0]) op.selected = true; shiftSel.appendChild(op);
+    });
+    bindVal(shiftSel, 'shift');
     var locInp = bindVal(el('input', { type: 'text', value: S.location, maxlength: '80', placeholder: 'Line, area or rack', 'aria-label': 'Location, line or area' }), 'location');
     var byInp = bindVal(el('input', { type: 'text', value: S.reportedBy, maxlength: '80', placeholder: 'Your name', 'aria-label': 'Reported by' }), 'reportedBy');
     var desc = el('textarea', { maxlength: '400', placeholder: 'What happened, in a line or two', 'aria-label': 'Short description' });
@@ -1384,6 +1843,7 @@ var EAP = (function () {
       el('div', { class: 'q', text: 'Incident details (optional)' }),
       el('label', { class: 'f', text: 'Date' }), dateInp,
       el('label', { class: 'f', text: 'Time' }), timeInp,
+      el('label', { class: 'f', text: 'Shift' }), shiftSel,
       el('label', { class: 'f', text: 'Location, line or area' }), locInp,
       el('label', { class: 'f', text: 'Reported by' }), byInp,
       el('label', { class: 'f', text: 'Short description' }), desc));
@@ -1393,7 +1853,8 @@ var EAP = (function () {
       el('div', { class: 'q', text: 'Photos' }),
       el('div', { class: 'hint', text: 'Photos stay on this phone. They are not uploaded.' }),
       el('label', { class: 'btn ghost filebtn' }, 'Take or attach photo', file),
-      S.photos.length ? photoStrip() : null);
+      S.photos.length ? photoStrip() : null,
+      geoBlock());
     a.push(photoCard);
     var saveBtn = el('button', { type: 'button', class: 'btn', id: 'save-report', text: 'Save report' });
     saveBtn.addEventListener('click', function () { saveReport(cls, res, txt, saveBtn); });
@@ -1402,13 +1863,16 @@ var EAP = (function () {
     emailBtn.addEventListener('click', function () { startReportEmail(); });
     a.push(emailBtn);
     a.push(el('div', { class: 'mailnote', text: 'Attach your photos or saved report before sending.' }));
+    a.push(el('div', { class: 'row' },
+      el('button', { type: 'button', class: 'btn ghost', id: 'download-csv', text: 'Download data (CSV)', onclick: function () { downloadData('csv'); } }),
+      el('button', { type: 'button', class: 'btn ghost', id: 'download-json', text: 'JSON copy', onclick: function () { downloadData('json'); } })));
     var cb = el('button', { type: 'button', class: 'btn red', text: 'Copy text for the incident email' });
     cb.addEventListener('click', function () { copyText(txt, cb); });
     a.push(cb);
     a.push(el('pre', { class: 'copy', id: 'copytext', text: txt }));
     a.push(el('div', { class: 'row' },
       el('button', { type: 'button', class: 'btn ghost', text: 'Back', onclick: function () { S.step = 2; render(); } }),
-      el('button', { type: 'button', class: 'btn ghost', text: 'Start over', onclick: function () { S = emptyState(); render(); } })));
+      el('button', { type: 'button', class: 'btn ghost', text: 'Start over', onclick: function () { stopLocation(); S = emptyState(); render(); } })));
     a.push(el('div', { class: 'hint', text: 'Next: send the proposed type and rating in the notification email. HSE confirms or revises by reply-all. That thread is the record.' }));
     a.push(howItWorks(false));
     return a;

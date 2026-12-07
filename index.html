@@ -106,6 +106,10 @@ input[type=date]:focus,input[type=time]:focus,textarea:focus{outline:3px solid #
 .filebtn{position:relative;overflow:hidden}
 .filebtn input[type=file]{position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer;font-size:0}
 .mailnote{font-size:13.5px;color:var(--mut);margin:6px 0 10px}
+.sharehint{font-size:16px;font-weight:700;color:var(--navy);margin:8px 0 10px;line-height:1.35}
+.to-row{display:flex;flex-direction:column;align-items:flex-start;gap:6px;margin:8px 0 8px}
+.to-row .addr{font-size:15px;font-weight:700;color:var(--navy);word-break:break-word;width:100%}
+.to-row .btn{width:auto;min-height:44px;padding:8px 14px;margin-top:0;font-size:15px}
 .geo{margin-top:10px;border-top:1px solid var(--line);padding-top:10px}
 .geo .acc{font-size:22px;font-weight:700;margin:2px 0}
 .geo .acc.good{color:var(--green)}.geo .acc.warn{color:var(--red)}
@@ -122,9 +126,8 @@ input[type=date]:focus,input[type=time]:focus,textarea:focus{outline:3px solid #
 /*CORE_START*/
 var EAP = (function () {
   'use strict';
-  // Shared HSE inbox for the Start report email button (mailto To line).
-  // Ian will supply the Camrose shared HSE account. Leave this empty until then.
-  // Do not invent an address.
+  // Shared HSE inbox for the report email To line and share text.
+  // Set to Ian.Powers@permapipe.com for testing.
   var HSE_INBOX = 'Ian.Powers@permapipe.com';
   var EMAIL_BODY_MAX = 1800;
 
@@ -980,7 +983,9 @@ var EAP = (function () {
     if (date) subjectParts.push(date);
     var subject = subjectParts.join(', ');
 
+    var to = opt.inbox !== undefined ? String(opt.inbox || '') : HSE_INBOX;
     var lines = [];
+    if (to) lines.push('To: ' + to);
     if (head) lines.push(head + (c.rating && c.rating.provisional ? ' (PROVISIONAL)' : ''));
     if (c.label) lines.push('Event type: ' + c.label + '.');
     if (date) lines.push('Date: ' + date);
@@ -1008,7 +1013,6 @@ var EAP = (function () {
       body = body + '...' + suffix;
       if (body.length > EMAIL_BODY_MAX) body = body.slice(0, EMAIL_BODY_MAX - keep.length) + keep;
     }
-    var to = opt.inbox !== undefined ? String(opt.inbox || '') : HSE_INBOX;
     var mailto = 'mailto:' + to + '?subject=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent(body);
     return {
       subject: subject,
@@ -1021,6 +1025,55 @@ var EAP = (function () {
       label: c.label || '',
       record: rec
     };
+  }
+
+  var IOS_SHARE_LABEL = '\uD83D\uDCE4 Share report (iPhone)';
+  var SHARE_LABEL = 'Share report';
+  var IOS_SHARE_HINT = 'Pick Mail or Gmail, add the address, tap Send.';
+  var ANDROID_EMAIL_HINT = 'Your email app will open. Attach the saved files and tap SEND.';
+
+  function isIOSDevice(ua, env) {
+    ua = String(ua || '');
+    env = env || {};
+    if (/iPhone|iPod|iPad/i.test(ua)) return true;
+    var touch = Number(env.maxTouchPoints || env.msMaxTouchPoints || 0);
+    if (/Macintosh/i.test(ua) && (touch > 0 || env.touch === true)) return true;
+    var plat = String(env.platform || '');
+    if (/iPhone|iPod|iPad/i.test(plat)) return true;
+    return false;
+  }
+
+  function buildSharePayload(input, fields, opt) {
+    var m = buildReportEmail(input, fields, opt);
+    var to = m.to || HSE_INBOX;
+    var text = m.body || '';
+    var line = to ? ('To: ' + to) : '';
+    if (line && text.indexOf(line) !== 0) {
+      if (text.indexOf(line) === -1) text = line + '\r\n' + text;
+    }
+    return {
+      title: m.subject || '',
+      text: text,
+      subject: m.subject || '',
+      to: to,
+      mailto: m.mailto,
+      body: text
+    };
+  }
+
+  function pickShareFiles(canShare, pdf, csv, photos) {
+    function ok(files) {
+      if (!files || !files.length) return false;
+      if (typeof canShare !== 'function') return false;
+      try { return !!canShare({ files: files }); } catch (e) { return false; }
+    }
+    var photosArr = photos || [], all = [], core = [], i;
+    if (pdf) { all.push(pdf); core.push(pdf); }
+    if (csv) { all.push(csv); core.push(csv); }
+    for (i = 0; i < photosArr.length; i++) if (photosArr[i]) all.push(photosArr[i]);
+    if (photosArr.length && ok(all)) return { mode: 'all', files: all };
+    if (ok(core)) return { mode: 'pdf_csv', files: core };
+    return { mode: 'mailto', files: [] };
   }
 
   return {
@@ -1040,7 +1093,9 @@ var EAP = (function () {
     parseJpegExif: parseJpegExif, geoReadingFromPosition: geoReadingFromPosition,
     considerGeoReading: considerGeoReading, geoShouldStop: geoShouldStop, geoAccuracyWarns: geoAccuracyWarns,
     geoErrorStatus: geoErrorStatus, csvEscape: csvEscape, dataFileName: dataFileName,
-    buildTrendRecord: buildTrendRecord, buildTrendCsv: buildTrendCsv, buildTrendJson: buildTrendJson, trendLines: trendLines
+    buildTrendRecord: buildTrendRecord, buildTrendCsv: buildTrendCsv, buildTrendJson: buildTrendJson, trendLines: trendLines,
+    isIOSDevice: isIOSDevice, buildSharePayload: buildSharePayload, pickShareFiles: pickShareFiles,
+    IOS_SHARE_LABEL: IOS_SHARE_LABEL, SHARE_LABEL: SHARE_LABEL, IOS_SHARE_HINT: IOS_SHARE_HINT, ANDROID_EMAIL_HINT: ANDROID_EMAIL_HINT
   };
 })();
 
@@ -1056,6 +1111,18 @@ var EAP = (function () {
 
   var S = emptyState();
   var app = document.getElementById('app');
+  var IS_IOS = EAP.isIOSDevice(navigator.userAgent, {
+    maxTouchPoints: navigator.maxTouchPoints, platform: navigator.platform,
+    touch: 'ontouchend' in window
+  });
+  function canShareFiles(files) {
+    try {
+      if (!navigator.share || !navigator.canShare) return false;
+      var probe = files || [new File(['x'], 't.csv', { type: 'text/csv' })];
+      return !!navigator.canShare({ files: probe });
+    } catch (e) { return false; }
+  }
+  function shareLabel() { return IS_IOS ? EAP.IOS_SHARE_LABEL : EAP.SHARE_LABEL; }
 
   function el(tag, props) {
     var n = document.createElement(tag);
@@ -1459,7 +1526,7 @@ var EAP = (function () {
           var c = document.createElement('canvas');
           c.width = w; c.height = h;
           c.getContext('2d').drawImage(img, 0, 0, w, h);
-          S.photos.push({ id: S.photoN++, name: file.name || ('photo ' + S.photoN), dataUrl: c.toDataURL('image/jpeg', 0.85), w: w, h: h, exif: exif || EAP.parseJpegExif(null) });
+          S.photos.push({ id: S.photoN++, name: file.name || ('photo ' + S.photoN), dataUrl: c.toDataURL('image/jpeg', 0.85), w: w, h: h, exif: exif || EAP.parseJpegExif(null), file: file });
           doneOne();
         };
         img.onerror = doneOne;
@@ -1778,6 +1845,7 @@ var EAP = (function () {
       var blob = pdfFromJpegs(pages);
       pdfCache.key = key; pdfCache.blob = blob; pdfCache.name = fname; pdfCache.gen = gen;
       window.__lastReportName = fname;
+      updateShareButton();
       return pdfCache;
     }).then(function (cache) {
       if (pdfInflight && pdfInflight.gen === gen) pdfInflight = null;
@@ -1886,6 +1954,85 @@ var EAP = (function () {
       finish(pdfName);
     }).catch(function () { finish(''); });
   }
+  function dataUrlToFile(dataUrl, name, type) {
+    var parts = String(dataUrl || '').split(',');
+    var mime = type || 'image/jpeg';
+    var m = parts[0] && parts[0].match(/:(.*?);/);
+    if (m && m[1]) mime = m[1];
+    var bin = atob(parts[1] || '');
+    var u = new Uint8Array(bin.length), i;
+    for (i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+    return new File([u], name || 'photo.jpg', { type: mime });
+  }
+  function csvFile() {
+    var fields = reportFields();
+    var rec = EAP.buildTrendRecord(inputForCore(), fields);
+    var name = EAP.dataFileName(fields.date, fields.location) + '.csv';
+    return new File(['\ufeff' + EAP.buildTrendCsv(rec)], name, { type: 'text/csv;charset=utf-8' });
+  }
+  function photoFiles() {
+    var out = [], i, p, f;
+    for (i = 0; i < S.photos.length; i++) {
+      p = S.photos[i];
+      try {
+        if (p.file) out.push(p.file);
+        else if (p.dataUrl) out.push(dataUrlToFile(p.dataUrl, p.name || ('photo-' + (i + 1) + '.jpg'), 'image/jpeg'));
+      } catch (e) {}
+    }
+    return out;
+  }
+  function updateShareButton() {
+    var b = document.getElementById('share-report');
+    if (!b) return;
+    b.disabled = false;
+    b.textContent = shareLabel();
+  }
+  function shareReport(btn) {
+    var payload = EAP.buildSharePayload(inputForCore(), reportFields());
+    window.__lastSharePayload = payload;
+    if (!pdfCache.blob || pdfCache.key !== pdfStateKey()) {
+      if (btn) { btn.disabled = false; btn.textContent = 'Preparing report \u2014 tap again to share'; }
+      buildPdfBlob().then(function () { updateShareButton(); }).catch(function () { updateShareButton(); });
+      return;
+    }
+    var pdf = new File([pdfCache.blob], (pdfCache.name || 'EAP Report') + '.pdf', { type: 'application/pdf' });
+    var csv = csvFile();
+    var photos = photoFiles();
+    var pick = EAP.pickShareFiles(function (info) { return canShareFiles(info.files); }, pdf, csv, photos);
+    window.__lastSharePick = pick;
+    if (pick.mode === 'mailto' || !navigator.share) {
+      if (IS_IOS) openMailto(payload.mailto);
+      else startReportEmail(btn);
+      return;
+    }
+    var data = { files: pick.files, title: payload.title, text: payload.text };
+    try {
+      var p = navigator.share(data);
+      if (p && p.then) p.then(function () { window.__lastShare = data; }, function (err) {
+        if (err && err.name === 'AbortError') return;
+        window.__lastShareError = String(err && err.message || err);
+      });
+      else window.__lastShare = data;
+    } catch (e) {
+      window.__lastShareError = String(e && e.message || e);
+      if (IS_IOS) openMailto(payload.mailto);
+      else startReportEmail(btn);
+    }
+  }
+  function copyAddress(btn) {
+    var addr = EAP.HSE_INBOX || '';
+    if (!addr) return;
+    function done() {
+      if (btn) { btn.textContent = 'Copied'; setTimeout(function () { if (btn.textContent === 'Copied') btn.textContent = 'Copy address'; }, 2000); }
+    }
+    function fallback() {
+      var ta = el('textarea', { style: 'position:fixed;left:-9999px;top:0', 'aria-hidden': 'true' });
+      ta.value = addr; document.body.appendChild(ta); ta.select(); ta.setSelectionRange(0, 99999);
+      try { document.execCommand('copy'); done(); } catch (x) {}
+      document.body.removeChild(ta);
+    }
+    if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(addr).then(done, fallback); else fallback();
+  }
   function step3() {
     var cls = EAP.classifyEvent(inputForCore());
     var res = cls.rating || { code: null, error: cls.error };
@@ -1944,10 +2091,23 @@ var EAP = (function () {
     var saveBtn = el('button', { type: 'button', class: 'btn', id: 'save-report', text: 'Save report' });
     saveBtn.addEventListener('click', function () { saveReport(cls, res, txt, saveBtn); });
     a.push(saveBtn);
-    var emailBtn = el('button', { type: 'button', class: 'btn red', id: 'start-report-email', text: 'Start report email' });
-    emailBtn.addEventListener('click', function () { startReportEmail(emailBtn); });
-    a.push(emailBtn);
-    a.push(el('div', { class: 'mailnote', id: 'mail-note', text: NOTE_BEFORE }));
+    var toRow = el('div', { class: 'to-row', id: 'hse-to-row' },
+      el('div', { class: 'addr', id: 'hse-address', text: 'To: ' + (EAP.HSE_INBOX || '') }),
+      el('button', { type: 'button', class: 'btn ghost', id: 'copy-address', text: 'Copy address', onclick: function () { copyAddress(this); } }));
+    a.push(toRow);
+    var showShare = IS_IOS || canShareFiles();
+    if (showShare) {
+      var shareBtn = el('button', { type: 'button', class: 'btn red', id: 'share-report', text: shareLabel() });
+      shareBtn.addEventListener('click', function () { shareReport(shareBtn); });
+      a.push(shareBtn);
+      if (IS_IOS) a.push(el('div', { class: 'sharehint', id: 'share-hint', text: EAP.IOS_SHARE_HINT }));
+    }
+    if (!IS_IOS) {
+      var emailBtn = el('button', { type: 'button', class: 'btn red', id: 'start-report-email', text: 'Start report email' });
+      emailBtn.addEventListener('click', function () { startReportEmail(emailBtn); });
+      a.push(emailBtn);
+      a.push(el('div', { class: 'mailnote', id: 'mail-note', text: EAP.ANDROID_EMAIL_HINT }));
+    }
     a.push(el('div', { class: 'row' },
       el('button', { type: 'button', class: 'btn ghost', id: 'download-csv', text: 'Download data (CSV)', onclick: function () { downloadData('csv'); } }),
       el('button', { type: 'button', class: 'btn ghost', id: 'download-json', text: 'JSON copy', onclick: function () { downloadData('json'); } })));

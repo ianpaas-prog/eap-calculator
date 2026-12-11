@@ -106,6 +106,9 @@ input[type=date]:focus,input[type=time]:focus,textarea:focus{outline:3px solid #
 .filebtn{position:relative;overflow:hidden}
 .filebtn input[type=file]{position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer;font-size:0}
 .mailnote{font-size:13.5px;color:var(--mut);margin:6px 0 10px}
+.sharestatus{font-size:15px;font-weight:700;color:var(--navy);margin:0 0 8px;line-height:1.35}
+.sharestatus:empty{display:none}
+.sharestatus.bad{color:#b00020}
 .sharehint{font-size:16px;font-weight:700;color:var(--navy);margin:8px 0 10px;line-height:1.35}
 .to-row{display:flex;flex-direction:column;align-items:flex-start;gap:6px;margin:8px 0 8px}
 .to-row .addr{font-size:15px;font-weight:700;color:var(--navy);word-break:break-word;width:100%}
@@ -1076,6 +1079,49 @@ var EAP = (function () {
     return { mode: 'mailto', files: [] };
   }
 
+  var SHARE_QUICK_CLOSE_MS = 1500;
+  var SHARE_FALLBACK_MSG = 'Sharing did not open. Tap Save report to save it to this phone, then email it.';
+  var SHARE_STEP_DOWN_MSG = {
+    pdf_csv: 'The share sheet closed right away. Tap Share report again. This try sends the report and data without photos.',
+    pdf: 'The share sheet closed right away. Tap Share report again. This try sends the report only.',
+    text: 'The share sheet closed right away. Tap Share report again. This try shares the text only. Attach the saved report yourself.'
+  };
+
+  // Ordered tries for one report: every file, then PDF+CSV, then PDF alone, then text alone.
+  // Each step is only kept when canShare accepts its files. The text step needs no files.
+  function buildShareLadder(canShare, pdf, csv, photos) {
+    var photosArr = photos || [], all = [], core = [], steps = [], i;
+    function ok(files) {
+      if (!files.length || typeof canShare !== 'function') return false;
+      try { return !!canShare({ files: files }); } catch (e) { return false; }
+    }
+    if (pdf) { all.push(pdf); core.push(pdf); }
+    if (csv) { all.push(csv); core.push(csv); }
+    for (i = 0; i < photosArr.length; i++) if (photosArr[i]) all.push(photosArr[i]);
+    if (photosArr.length && ok(all)) steps.push({ mode: 'all', files: all });
+    if (csv && pdf && ok(core)) steps.push({ mode: 'pdf_csv', files: core });
+    if (pdf && ok([pdf])) steps.push({ mode: 'pdf', files: [pdf] });
+    steps.push({ mode: 'text', files: [] });
+    return steps;
+  }
+
+  // What to do when navigator.share() rejects.
+  //   ignore    - the user closed the sheet on purpose, or a second tap raced the first
+  //   step_down - the system closed it (quick AbortError, NotAllowedError, TypeError, DataError, ...)
+  function classifyShareFailure(err, elapsedMs) {
+    var name = err && err.name ? String(err.name) : '';
+    if (name === 'InvalidStateError') return { action: 'ignore', name: name, reason: 'busy' };
+    if (name === 'AbortError') {
+      if (typeof elapsedMs === 'number' && elapsedMs < SHARE_QUICK_CLOSE_MS) return { action: 'step_down', name: name, reason: 'quick_close' };
+      return { action: 'ignore', name: name, reason: 'cancel' };
+    }
+    return { action: 'step_down', name: name || 'Error', reason: name === 'NotAllowedError' ? 'blocked' : 'failed' };
+  }
+
+  function shareStepMessage(nextStep) {
+    return SHARE_STEP_DOWN_MSG[nextStep && nextStep.mode] || SHARE_FALLBACK_MSG;
+  }
+
   return {
     J_PER_FTLB: J_PER_FTLB, HIGH_FTLB: HIGH_FTLB, TYPES: TYPES, fmt: fmt, num: num,
     toLb: toLb, toFt: toFt, toFtS: toFtS, gravityFtLb: gravityFtLb, motionFtLb: motionFtLb, ftlbToJ: ftlbToJ,
@@ -1095,6 +1141,8 @@ var EAP = (function () {
     geoErrorStatus: geoErrorStatus, csvEscape: csvEscape, dataFileName: dataFileName,
     buildTrendRecord: buildTrendRecord, buildTrendCsv: buildTrendCsv, buildTrendJson: buildTrendJson, trendLines: trendLines,
     isIOSDevice: isIOSDevice, buildSharePayload: buildSharePayload, pickShareFiles: pickShareFiles,
+    buildShareLadder: buildShareLadder, classifyShareFailure: classifyShareFailure, shareStepMessage: shareStepMessage,
+    SHARE_FALLBACK_MSG: SHARE_FALLBACK_MSG, SHARE_QUICK_CLOSE_MS: SHARE_QUICK_CLOSE_MS,
     IOS_SHARE_LABEL: IOS_SHARE_LABEL, SHARE_LABEL: SHARE_LABEL, IOS_SHARE_HINT: IOS_SHARE_HINT, ANDROID_EMAIL_HINT: ANDROID_EMAIL_HINT
   };
 })();
@@ -1869,12 +1917,11 @@ var EAP = (function () {
     saveBlob(new Blob(['\ufeff' + EAP.buildTrendCsv(rec)], { type: 'text/csv;charset=utf-8' }), name);
     return name;
   }
-  function openMailto(url) {
+  function openMailto(url, sameTab) {
     window.__mailtoOpenedAt = Date.now();
     var a = document.createElement('a');
     a.href = url;
-    a.target = '_blank';
-    a.rel = 'noopener';
+    if (!sameTab) { a.target = '_blank'; a.rel = 'noopener'; }
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -1968,56 +2015,94 @@ var EAP = (function () {
     var fields = reportFields();
     var rec = EAP.buildTrendRecord(inputForCore(), fields);
     var name = EAP.dataFileName(fields.date, fields.location) + '.csv';
-    return new File(['\ufeff' + EAP.buildTrendCsv(rec)], name, { type: 'text/csv;charset=utf-8' });
+    return new File(['\ufeff' + EAP.buildTrendCsv(rec)], name, { type: 'text/csv' });
   }
   function photoFiles() {
-    var out = [], i, p, f;
+    var out = [], i, p, nm;
     for (i = 0; i < S.photos.length; i++) {
       p = S.photos[i];
+      nm = 'EAP photo ' + (i + 1) + '.jpg';
       try {
-        if (p.file) out.push(p.file);
-        else if (p.dataUrl) out.push(dataUrlToFile(p.dataUrl, p.name || ('photo-' + (i + 1) + '.jpg'), 'image/jpeg'));
+        if (p.dataUrl) out.push(dataUrlToFile(p.dataUrl, nm, 'image/jpeg'));
+        else if (p.file) out.push(new File([p.file], nm, { type: p.file.type || 'image/jpeg' }));
       } catch (e) {}
     }
     return out;
   }
+  var shareKit = null;
+  var shareLastTap = 0;
+  function setShareStatus(text, bad) {
+    var n = document.getElementById('share-status');
+    if (!n) return;
+    n.textContent = text || '';
+    n.className = 'sharestatus' + (bad ? ' bad' : '');
+  }
+  function showMailtoFallback() {
+    var a = document.getElementById('share-mailto');
+    if (!a) return;
+    a.href = EAP.buildSharePayload(inputForCore(), reportFields()).mailto;
+    a.style.display = 'block';
+  }
+  // Everything the share needs is built here, before the tap, so the tap only has to call navigator.share().
+  function prepareShareKit() {
+    if (!pdfCache.blob) return null;
+    if (shareKit && shareKit.key === pdfCache.key) return shareKit;
+    var payload = EAP.buildSharePayload(inputForCore(), reportFields());
+    var pdf = new File([pdfCache.blob], (pdfCache.name || 'EAP Report') + '.pdf', { type: 'application/pdf' });
+    var steps = EAP.buildShareLadder(function (info) { return canShareFiles(info.files); }, pdf, csvFile(), photoFiles());
+    shareKit = { key: pdfCache.key, payload: payload, steps: steps, level: 0 };
+    window.__shareKit = shareKit;
+    return shareKit;
+  }
   function updateShareButton() {
     var b = document.getElementById('share-report');
     if (!b) return;
+    try { prepareShareKit(); } catch (e) {}
     b.disabled = false;
     b.textContent = shareLabel();
   }
+  function shareFailed(err, t0, btn) {
+    var kit = shareKit;
+    var verdict = EAP.classifyShareFailure(err, Date.now() - t0);
+    window.__lastShareError = verdict.name + ': ' + String(err && err.message || err);
+    window.__lastShareVerdict = verdict;
+    if (btn) btn.disabled = false;
+    if (verdict.action === 'ignore' || !kit) { setShareStatus(''); return; }
+    kit.level++;
+    if (kit.level >= kit.steps.length) {
+      setShareStatus(EAP.SHARE_FALLBACK_MSG, true);
+      showMailtoFallback();
+      kit.level = 0;
+    } else {
+      setShareStatus(EAP.shareStepMessage(kit.steps[kit.level]), true);
+    }
+  }
+  // navigator.share() must run inside the tap. Nothing before it may wait, so the files come from the prebuilt kit.
   function shareReport(btn) {
-    var payload = EAP.buildSharePayload(inputForCore(), reportFields());
-    window.__lastSharePayload = payload;
-    if (!pdfCache.blob || pdfCache.key !== pdfStateKey()) {
+    var now = Date.now();
+    if (now - shareLastTap < 800) return;
+    shareLastTap = now;
+    setShareStatus('');
+    if (!navigator.share) {
+      openMailto(EAP.buildSharePayload(inputForCore(), reportFields()).mailto, IS_IOS);
+      return;
+    }
+    var kit = (pdfCache.blob && pdfCache.key === pdfStateKey()) ? prepareShareKit() : null;
+    if (!kit) {
       if (btn) { btn.disabled = false; btn.textContent = 'Preparing report \u2014 tap again to share'; }
       buildPdfBlob().then(function () { updateShareButton(); }).catch(function () { updateShareButton(); });
       return;
     }
-    var pdf = new File([pdfCache.blob], (pdfCache.name || 'EAP Report') + '.pdf', { type: 'application/pdf' });
-    var csv = csvFile();
-    var photos = photoFiles();
-    var pick = EAP.pickShareFiles(function (info) { return canShareFiles(info.files); }, pdf, csv, photos);
-    window.__lastSharePick = pick;
-    if (pick.mode === 'mailto' || !navigator.share) {
-      if (IS_IOS) openMailto(payload.mailto);
-      else startReportEmail(btn);
-      return;
-    }
-    var data = { files: pick.files, title: payload.title, text: payload.text };
-    try {
-      var p = navigator.share(data);
-      if (p && p.then) p.then(function () { window.__lastShare = data; }, function (err) {
-        if (err && err.name === 'AbortError') return;
-        window.__lastShareError = String(err && err.message || err);
-      });
-      else window.__lastShare = data;
-    } catch (e) {
-      window.__lastShareError = String(e && e.message || e);
-      if (IS_IOS) openMailto(payload.mailto);
-      else startReportEmail(btn);
-    }
+    var step = kit.steps[Math.min(kit.level, kit.steps.length - 1)];
+    var data = { title: kit.payload.title, text: kit.payload.text };
+    if (step.files.length) data.files = step.files;
+    window.__lastSharePayload = kit.payload;
+    window.__lastSharePick = step;
+    var t0 = Date.now(), p;
+    try { p = navigator.share(data); } catch (e) { shareFailed(e, t0, btn); return; }
+    window.__shareCalls = (window.__shareCalls || 0) + 1;
+    if (p && p.then) p.then(function () { window.__lastShare = data; setShareStatus(''); }, function (err) { shareFailed(err, t0, btn); });
+    else window.__lastShare = data;
   }
   function copyAddress(btn) {
     var addr = EAP.HSE_INBOX || '';
@@ -2101,6 +2186,8 @@ var EAP = (function () {
       shareBtn.addEventListener('click', function () { shareReport(shareBtn); });
       a.push(shareBtn);
       if (IS_IOS) a.push(el('div', { class: 'sharehint', id: 'share-hint', text: EAP.IOS_SHARE_HINT }));
+      a.push(el('div', { class: 'sharestatus', id: 'share-status', role: 'status', 'aria-live': 'polite' }));
+      a.push(el('a', { class: 'btn ghost', id: 'share-mailto', href: '#', text: 'Open my email app (no files)', style: 'display:none;text-align:center;text-decoration:none' }));
     }
     if (!IS_IOS) {
       var emailBtn = el('button', { type: 'button', class: 'btn red', id: 'start-report-email', text: 'Start report email' });

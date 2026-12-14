@@ -109,6 +109,7 @@ input[type=date]:focus,input[type=time]:focus,textarea:focus{outline:3px solid #
 .sharestatus{font-size:15px;font-weight:700;color:var(--navy);margin:0 0 8px;line-height:1.35}
 .sharestatus:empty{display:none}
 .sharestatus.bad{color:#b00020}
+.reportid{font-size:16px;font-weight:700;color:var(--navy);margin:8px 0 4px}
 .sharehint{font-size:16px;font-weight:700;color:var(--navy);margin:8px 0 10px;line-height:1.35}
 .to-row{display:flex;flex-direction:column;align-items:flex-start;gap:6px;margin:8px 0 8px}
 .to-row .addr{font-size:15px;font-weight:700;color:var(--navy);word-break:break-word;width:100%}
@@ -620,10 +621,35 @@ var EAP = (function () {
     return String(s || '').replace(/[\\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim();
   }
 
-  function reportFileName(date, location) {
+  // Report ID: EAP-MMDDYYYY-HHMM-XXX. HHMM is 24-hour local time when the report is generated.
+  // XXX uses 31 characters with no 0/O, 1/I/L so it can be read aloud and typed without mistakes.
+  var REPORT_ID_CHARS = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
+  var REPORT_ID_RE = /^EAP-(0[1-9]|1[0-2])(0[1-9]|[12][0-9]|3[01])[0-9]{4}-([01][0-9]|2[0-3])[0-5][0-9]-[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{3}$/;
+  function pad2(n) { return (n < 10 ? '0' : '') + n; }
+  function randomIndex(n) {
+    var c = (typeof globalThis !== 'undefined' && globalThis.crypto) ? globalThis.crypto : null;
+    if (c && c.getRandomValues) {
+      var a = new Uint32Array(1), limit = Math.floor(4294967296 / n) * n;
+      do { c.getRandomValues(a); } while (a[0] >= limit);
+      return a[0] % n;
+    }
+    return Math.floor(Math.random() * n);
+  }
+  function generateReportId(now, rnd) {
+    var d = now || new Date();
+    var pick = rnd || function () { return randomIndex(REPORT_ID_CHARS.length); };
+    var x = '', i;
+    for (i = 0; i < 3; i++) x += REPORT_ID_CHARS.charAt(pick() % REPORT_ID_CHARS.length);
+    return 'EAP-' + pad2(d.getMonth() + 1) + pad2(d.getDate()) + d.getFullYear() + '-' + pad2(d.getHours()) + pad2(d.getMinutes()) + '-' + x;
+  }
+  function isReportId(v) { return REPORT_ID_RE.test(String(v || '')); }
+  function cleanReportId(v) { v = String(v || '').trim(); return isReportId(v) ? v : ''; }
+
+  function reportFileName(date, location, reportId) {
     var d = formatDateFile(date) || formatDateFile(todayMDY());
     var loc = sanitizeFilePart(location);
-    return loc ? ('EAP Report ' + d + ' ' + loc) : ('EAP Report ' + d);
+    var id = cleanReportId(reportId);
+    return (loc ? ('EAP Report ' + d + ' ' + loc) : ('EAP Report ' + d)) + (id ? ' ' + id : '');
   }
 
   function emailClassification(kind) {
@@ -639,7 +665,7 @@ var EAP = (function () {
     'Rating', 'A', 'P', 'Provisional', 'EnergyTypes', 'EnergyFtLb',
     'PhotoCount', 'PhotoExifTimes', 'PhotoMakeModel', 'PhotoGPS',
     'DeviceLatitude', 'DeviceLongitude', 'DeviceAccuracyM', 'DeviceLocationTime',
-    'MapsLink', 'Description', 'ReportedBy'
+    'MapsLink', 'Description', 'ReportedBy', 'Report ID'
   ];
 
   function formatLatLon(v) {
@@ -856,10 +882,11 @@ var EAP = (function () {
     return s;
   }
 
-  function dataFileName(date, location) {
+  function dataFileName(date, location, reportId) {
     var d = formatDateFile(date) || formatDateFile(todayMDY());
     var loc = sanitizeFilePart(location);
-    return loc ? ('EAP Data ' + d + ' ' + loc) : ('EAP Data ' + d);
+    var id = cleanReportId(reportId);
+    return (loc ? ('EAP Data ' + d + ' ' + loc) : ('EAP Data ' + d)) + (id ? ' ' + id : '');
   }
 
   function energyTrend(rating) {
@@ -933,7 +960,8 @@ var EAP = (function () {
       DeviceLocationTime: dtime,
       MapsLink: maps,
       Description: String(fields.description || '').trim(),
-      ReportedBy: String(fields.reportedBy || '').trim()
+      ReportedBy: String(fields.reportedBy || '').trim(),
+      'Report ID': cleanReportId(fields.reportId)
     };
   }
 
@@ -985,10 +1013,13 @@ var EAP = (function () {
     if (loc) subjectParts.push(loc);
     if (date) subjectParts.push(date);
     var subject = subjectParts.join(', ');
+    var reportId = cleanReportId(fields.reportId);
+    if (reportId) subject = '[' + reportId + ']' + (subject ? ' ' + subject : '');
 
     var to = opt.inbox !== undefined ? String(opt.inbox || '') : HSE_INBOX;
     var lines = [];
     if (to) lines.push('To: ' + to);
+    if (reportId) lines.push('Report ID: ' + reportId);
     if (head) lines.push(head + (c.rating && c.rating.provisional ? ' (PROVISIONAL)' : ''));
     if (c.label) lines.push('Event type: ' + c.label + '.');
     if (date) lines.push('Date: ' + date);
@@ -1019,6 +1050,7 @@ var EAP = (function () {
     var mailto = 'mailto:' + to + '?subject=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent(body);
     return {
       subject: subject,
+      reportId: reportId,
       body: body,
       mailto: mailto,
       to: to,
@@ -1140,6 +1172,7 @@ var EAP = (function () {
     considerGeoReading: considerGeoReading, geoShouldStop: geoShouldStop, geoAccuracyWarns: geoAccuracyWarns,
     geoErrorStatus: geoErrorStatus, csvEscape: csvEscape, dataFileName: dataFileName,
     buildTrendRecord: buildTrendRecord, buildTrendCsv: buildTrendCsv, buildTrendJson: buildTrendJson, trendLines: trendLines,
+    generateReportId: generateReportId, isReportId: isReportId, REPORT_ID_CHARS: REPORT_ID_CHARS, REPORT_ID_RE: REPORT_ID_RE,
     isIOSDevice: isIOSDevice, buildSharePayload: buildSharePayload, pickShareFiles: pickShareFiles,
     buildShareLadder: buildShareLadder, classifyShareFailure: classifyShareFailure, shareStepMessage: shareStepMessage,
     SHARE_FALLBACK_MSG: SHARE_FALLBACK_MSG, SHARE_QUICK_CLOSE_MS: SHARE_QUICK_CLOSE_MS,
@@ -1435,7 +1468,8 @@ var EAP = (function () {
       energies: [], nid: 1, picker: false, copied: false,
       date: '', time: '', location: '', description: '', reportedBy: '',
       photos: [], photoN: 1, shift: '',
-      geo: { status: 'idle', best: null, error: '' }
+      geo: { status: 'idle', best: null, error: '' },
+      reportId: ''
     };
   }
   function isInjury() { return S.hurt === true; }
@@ -1526,8 +1560,13 @@ var EAP = (function () {
   function typeClass(kind) {
     return kind === 'upset' ? 'etype upset' : kind === 'upset_held' ? 'etype held' : kind === 'pd' ? 'etype pd' : kind === 'near_miss_provisional' ? 'etype provnm' : 'etype';
   }
+  // One ID per report. Made the first time it is needed, kept until Start over.
+  function ensureReportId() {
+    if (!EAP.isReportId(S.reportId)) S.reportId = EAP.generateReportId();
+    return S.reportId;
+  }
   function reportFields() {
-    return { date: S.date || '', time: S.time || '', shift: S.shift || '', location: S.location || '', description: S.description || '', reportedBy: S.reportedBy || '',
+    return { reportId: ensureReportId(), date: S.date || '', time: S.time || '', shift: S.shift || '', location: S.location || '', description: S.description || '', reportedBy: S.reportedBy || '',
       photos: S.photos, deviceLoc: S.geo && S.geo.best ? S.geo.best : null };
   }
   function todayISO() {
@@ -1661,7 +1700,7 @@ var EAP = (function () {
   function downloadData(kind) {
     var fields = reportFields();
     var rec = EAP.buildTrendRecord(inputForCore(), fields);
-    var base = EAP.dataFileName(fields.date, fields.location);
+    var base = EAP.dataFileName(fields.date, fields.location, fields.reportId);
     if (kind === 'json') saveBlob(new Blob([EAP.buildTrendJson(rec)], { type: 'application/json' }), base + '.json');
     else csvSave();
   }
@@ -1779,6 +1818,12 @@ var EAP = (function () {
       ctx.fillText('EAP Rating Report', M, 50);
       ctx.font = '16px Arial, Helvetica, sans-serif';
       ctx.fillText('Perma-Pipe Camrose  \u00b7  DRAFT Rev 0.1  \u00b7  guidance tool; HSE confirms every rating', M, 74);
+      if (fields && fields.reportId) {
+        ctx.font = '700 22px Arial, Helvetica, sans-serif';
+        ctx.textAlign = 'right';
+        ctx.fillText('Report ID: ' + fields.reportId, W - M, 50);
+        ctx.textAlign = 'left';
+      }
       page = { c: c, y: 124 };
     }
     function ensure(h) {
@@ -1880,7 +1925,7 @@ var EAP = (function () {
     var cls = EAP.classifyEvent(inputForCore());
     var res = cls.rating || {};
     var txt = EAP.buildClassifyCopyText(inputForCore());
-    var fname = EAP.reportFileName(fields.date, fields.location);
+    var fname = EAP.reportFileName(fields.date, fields.location, fields.reportId);
     var jobs = S.photos.map(function (p) { return loadDataImage(p.dataUrl); });
     var promise = Promise.all(jobs).then(function (imgs) {
       if (gen !== pdfCache.gen) return null;
@@ -1913,7 +1958,7 @@ var EAP = (function () {
   function csvSave() {
     var fields = reportFields();
     var rec = EAP.buildTrendRecord(inputForCore(), fields);
-    var name = EAP.dataFileName(fields.date, fields.location) + '.csv';
+    var name = EAP.dataFileName(fields.date, fields.location, fields.reportId) + '.csv';
     saveBlob(new Blob(['\ufeff' + EAP.buildTrendCsv(rec)], { type: 'text/csv;charset=utf-8' }), name);
     return name;
   }
@@ -1947,7 +1992,7 @@ var EAP = (function () {
   }
   function saveReport(cls, res, txt, btn) {
     var fields = reportFields();
-    var fname = EAP.reportFileName(fields.date, fields.location);
+    var fname = EAP.reportFileName(fields.date, fields.location, fields.reportId);
     window.__lastReportName = fname;
     btn.disabled = true;
     var old = btn.textContent;
@@ -2014,7 +2059,7 @@ var EAP = (function () {
   function csvFile() {
     var fields = reportFields();
     var rec = EAP.buildTrendRecord(inputForCore(), fields);
-    var name = EAP.dataFileName(fields.date, fields.location) + '.csv';
+    var name = EAP.dataFileName(fields.date, fields.location, fields.reportId) + '.csv';
     return new File(['\ufeff' + EAP.buildTrendCsv(rec)], name, { type: 'text/csv' });
   }
   function photoFiles() {
@@ -2132,6 +2177,7 @@ var EAP = (function () {
       el('div', { class: 'c', text: cls.label }),
       el('div', { class: 'sub', text: 'EAP ' + res.code + (res.provisional ? ' (PROVISIONAL)' : '') }),
       res.provisional ? el('div', { class: 'prov', text: 'PROVISIONAL: facts not yet known' }) : el('div', { class: 'fin', text: res.perEnergy.some(function (r) { return r.provisional; }) ? 'Open unknowns cannot change this' : 'All facts answered' })));
+    a.push(el('div', { class: 'reportid', id: 'report-id', text: 'Report ID: ' + ensureReportId() }));
     a.push(el('div', { class: 'reason', text: cls.reason }));
     if (cls.kind === 'upset_held' || res.held) a.push(el('div', { class: 'note', text: 'A direct control held on high energy. Rate P1, and still log it as a high-energy event for trending. It may be raised later. This is treated as a production upset, not a near miss.' }));
     else if (res.highEnergyLogged && res.P < 3) a.push(el('div', { class: 'note', text: 'High energy was involved. Log it as a high-energy event for trending.' }));

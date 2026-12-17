@@ -1579,7 +1579,7 @@ var EAP = (function () {
     stayPut = false;
   }
   function bindVal(node, key) {
-    function onv() { S[key] = node.value; if (S.step === 3) schedulePreparePdf(); }
+    function onv() { S[key] = node.value; if (S.step === 3) { schedulePreparePdf(); refreshIosEmailLink(); } }
     node.addEventListener('input', onv);
     node.addEventListener('change', onv);
     return node;
@@ -2082,6 +2082,11 @@ var EAP = (function () {
     n.textContent = text || '';
     n.className = 'sharestatus' + (bad ? ' bad' : '');
   }
+  var IOS_EMAIL_HINT = 'Opens Mail with the subject (report number and A/P rating), the HSE address and the report text filled in. No files: attach the saved report if needed.';
+  function refreshIosEmailLink() {
+    var a = document.getElementById('ios-email-report');
+    if (a) a.href = EAP.buildReportEmail(inputForCore(), reportFields()).mailto;
+  }
   function showMailtoFallback() {
     var a = document.getElementById('share-mailto');
     if (!a) return;
@@ -2199,7 +2204,7 @@ var EAP = (function () {
     bindVal(shiftSel, 'shift');
     var locInp = bindVal(el('input', { type: 'text', value: S.location, maxlength: '80', placeholder: 'Line, area or rack', 'aria-label': 'Location, line or area' }), 'location');
     var byInp = bindVal(el('input', { type: 'text', value: S.reportedBy, maxlength: '80', placeholder: 'Your name', 'aria-label': 'Reported by' }), 'reportedBy');
-    var desc = el('textarea', { maxlength: '400', placeholder: 'What happened, in a line or two', 'aria-label': 'Short description' });
+    var desc = el('textarea', { maxlength: '800', rows: '6', style: 'min-height:176px', placeholder: 'What happened, in a line or two', 'aria-label': 'Short description' });
     desc.value = S.description || '';
     bindVal(desc, 'description');
     a.push(el('div', { class: 'card', id: 'incident-fields' },
@@ -2232,6 +2237,12 @@ var EAP = (function () {
       shareBtn.addEventListener('click', function () { shareReport(shareBtn); });
       a.push(shareBtn);
       if (IS_IOS) a.push(el('div', { class: 'sharehint', id: 'share-hint', text: EAP.IOS_SHARE_HINT }));
+      if (IS_IOS) {
+        // iOS Mail often leaves the subject blank when a report arrives through the share sheet,
+        // because navigator.share has no subject. This link is a mailto: URL that carries subject= and body=.
+        a.push(el('a', { class: 'btn', id: 'ios-email-report', href: EAP.buildReportEmail(inputForCore(), reportFields()).mailto, text: 'Email report (subject filled in)', style: 'display:block;text-align:center;text-decoration:none' }));
+        a.push(el('div', { class: 'mailnote', id: 'ios-email-note', text: IOS_EMAIL_HINT }));
+      }
       a.push(el('div', { class: 'sharestatus', id: 'share-status', role: 'status', 'aria-live': 'polite' }));
       a.push(el('a', { class: 'btn ghost', id: 'share-mailto', href: '#', text: 'Open my email app (no files)', style: 'display:none;text-align:center;text-decoration:none' }));
     }
